@@ -84,7 +84,7 @@ C
      &    WarnElevDump, nodes_lg, NT, NM, NB, NHOUTONCE,
      &    Limit_WaveStressGrad, SWAN_RSNX1, SWAN_RSNY1, SWAN_RSNX2, SWAN_RSNY2,
      &    earlyterminate, IT_foundNaN, WarnVel, Flag_VelError,
-     &    dynamicWaterLevelCorrectionDelta, RampIntFlux
+     &    dynamicWaterLevelCorrectionDelta, RampIntFlux, DG_cont
       USE mod_logging, ONLY: logMessage, allMessage, t_log_scope,
      &    init_log_scope, DEBUG, INFO, WARNING, ERROR, screenUnit,
      &    nscreen
@@ -92,6 +92,7 @@ C
      &                         WaveStressGrad_Cap, G
      
       USE GWCE, ONLY : solveGWCE, numitr
+      use dg_integration, only : dg_hydro_timestep
       USE MOMENTUM, ONLY : solveMomentumEq
       USE WETDRY, ONLY : computeWettingAndDrying
       USE WRITE_OUTPUT, ONLY : writeOutput2D, writeHotStart, 
@@ -1065,8 +1066,13 @@ C...
 
 !----------------------SOLVE GWCE---------------------------------------
 C...
-C...  Compute new water surface elevation 
-      call solveGWCE(it, ITIME_BGN, timeloc, timeh)
+C...  Compute new water surface elevation
+      IF (DG_CONT) THEN
+         call dg_hydro_timestep(it, timeh)
+         H1 = H2
+      ELSE
+         call solveGWCE(it, ITIME_BGN, timeloc, timeh)
+      ENDIF
 
 !---------------------END SOLVE GWCE------------------------------------
 
@@ -1085,7 +1091,9 @@ C...  Compute new water surface elevation
       ELSE
 !--------------------WETTING AND DRYING--------------------------------
 
-         call computeWettingAndDrying(it)
+         if (.not. dg_cont) then
+            call computeWettingAndDrying(it)
+         endif
 
 !--------------------WETTING AND DRYING--------------------------------
       ENDIF
@@ -1100,7 +1108,7 @@ C...  Compute new water surface elevation
 C...   
 C---------------2DDI Momentum Equation Solution-------------------------
 C...
-      call solveMomentumEq()
+      call solveMomentumEq(it)
 C...
 C-------------END OF 2DDI MOMENTUM EQUATION SOLUTION--------------------
 C...
@@ -1250,7 +1258,7 @@ C
                KEMAX=I
             ENDIF
             VELABS=UU2(I)*UU2(I)+VV2(I)*VV2(I)
-            IF (VELABS.GT.VELMAX) THEN
+            IF ((nodecode(i).eq.1).and.(VELABS.GT.VELMAX)) THEN
                VELMAX=VELABS
                KVMAX=I
             ENDIF
@@ -1270,11 +1278,11 @@ C     the screen.
          IF(MYPROC.EQ.0.AND.ELMAX.LT.WarnElev.AND.ITEST.EQ.IT) THEN
             IF (KEMAX.GT.0) THEN
                WRITE(ScreenUnit,1991)
-     &            IT,runperccomplete,NUMITR,TimeLoc,ETA2(KEMAX),KEMAX,
+     &            IT,runperccomplete,NUMITR,TimeLoc,ETA2(KEMAX),KEMAX,dp(kemax),
      &            VELMAX,KVMAX,MYPROC
             ELSE
                WRITE(ScreenUnit,1991)
-     &            IT,runperccomplete,NUMITR,TimeLoc,0.,KEMAX,VELMAX,
+     &            IT,runperccomplete,NUMITR,TimeLoc,0.,KEMAX,dp(kemax),VELMAX,
      &            KVMAX,MYPROC
 
             ENDIF
@@ -1282,6 +1290,7 @@ C     the screen.
      &           5X,'ITERATIONS =',I5,
      &           5X,'TIME = ',E15.8,
      &           /,2X,'ELMAX = ', 1pE12.4E3,' AT NODE ',I8,
+     &           5X,'WITH BATHY = ',E15.8,
      &           2X,'SPEEDMAX = ',1pE12.4E3,' AT NODE ',I8,
      &           2X,'ON MYPROC = ',I4)
          ENDIF
@@ -1356,24 +1365,26 @@ C     output the global node number to debug the local PE fort.14s
          IF(ELMAX.LT.WarnElev.AND.ITEST.EQ.IT) THEN
             IF (KEMAX.GT.0) THEN
                WRITE(ScreenUnit,1992)
-     &              IT,runperccomplete,NUMITR,TimeLoc,ETA2(KEMAX),KEMAX,VELMAX,KVMAX
+     &              IT,runperccomplete,NUMITR,TimeLoc,ETA2(KEMAX),KEMAX,dp(kemax),VELMAX,KVMAX
             ELSE
                WRITE(ScreenUnit,1992)
-     &              IT,runperccomplete,NUMITR,TimeLoc,0.,KEMAX,VELMAX,KVMAX
+     &              IT,runperccomplete,NUMITR,TimeLoc,0.,KEMAX,dp(1),VELMAX,KVMAX
             ENDIF
  1992       FORMAT(1X,'TIME STEP =',I8,1x,F6.2,'% COMPLETE',
      &           5X,'ITERATIONS =',I5,
      &           5X,'TIME = ',E15.8,
      &           /,2X,'ELMAX = ', 1pE12.4E3,' AT NODE ',I9,
+     &           5X,'WITH BATHY = ',E15.8,
      &           2X,'SPEEDMAX = ',1pE12.4E3,' AT NODE ',I9)
          ENDIF
          IF(ELMAX.GT.WarnElev) THEN
             WRITE(ScreenUnit,1994)
-     &           IT,NUMITR,TimeLoc,ETA2(KEMAX),KEMAX,VELMAX,KVMAX
-            WRITE(16,1994) IT,NUMITR,TimeLoc,ETA2(KEMAX),KEMAX,VELMAX,KVMAX
+     &           IT,NUMITR,TimeLoc,ETA2(KEMAX),KEMAX,dp(kemax),VELMAX,KVMAX
+            WRITE(16,1994) IT,NUMITR,TimeLoc,ETA2(KEMAX),KEMAX,DP(KEMAX),VELMAX,KVMAX
  1994       FORMAT(1X,'TIME STEP =',I8,5X,'ITERATIONS =',I5,
      &           5X,'TIME = ',E15.8,
-     &           /,2X,'ELMAX = ', 1pE12.4E3,' AT NODE ',I9,
+     &           /,2X,'ELMAX = ', 1pE12.4E3,' AT NODE ',I9, 2X,
+     &           'WITH BATHY = ', 1pE12.4E3,
      &           2X,'SPEEDMAX = ',1pE12.4E3,' AT NODE ',I9,
      &           2X,'** WARNING: Elevation.gt.WarnElev **')
             IF (WarnElevDump) CALL WriteWarnElev(TimeLoc, IT)
