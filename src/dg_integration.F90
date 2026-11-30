@@ -188,6 +188,7 @@ contains
          call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
 #endif
 
+      call jump_EDGE_HYDRO(IRK+1)
          call slopelimiter(IRK)
 
 #ifdef CMPI
@@ -222,7 +223,6 @@ contains
 
 
       !call computeOceanElems()
-      call jump_EDGE_HYDRO(1)
 
       call modal_to_nodal(ze(:,:,1), ze_nodal(:,:,2))
       call computeOceanPressure(timeh, .false.)
@@ -503,7 +503,7 @@ contains
                      jump2y = jump2y + phi2_edge*NY*jump*wegp(I,1)
 
                   enddo quad
-
+#if 0
                wet: if ((WDFLG(EL_IN) == 1) .and. (WDFLG(EL_EX) == 0)) then
                   jumpX(n1) = jumpX(n1) - jump1x*XLEN(GED) / 2.d0
                   jumpX(n2) = jumpX(n2) - jump2x*XLEN(GED) / 2.d0
@@ -517,6 +517,15 @@ contains
                   jumpY(n1) = jumpY(n1) + jump1Y*XLEN(GED) / 2.d0
                   jumpY(n2) = jumpY(n2) + jump2Y*XLEN(GED) / 2.d0
                end if wet
+#else
+               wet: if ((WDFLG(EL_IN) == 1) .and. (WDFLG(EL_EX) == 1)) then
+                  jumpX(n1) = jumpX(n1) + jump1x*XLEN(GED) / 2.d0
+                  jumpX(n2) = jumpX(n2) + jump2x*XLEN(GED) / 2.d0
+                  jumpY(n1) = jumpY(n1) + jump1Y*XLEN(GED) / 2.d0
+                  jumpY(n2) = jumpY(n2) + jump2Y*XLEN(GED) / 2.d0
+                endif wet
+               
+#endif
             end do
 
          end subroutine jump_EDGE_HYDRO
@@ -1245,7 +1254,7 @@ contains
                   !nodecode(NM(j, :)) = 1
                   cycle ! move on to the next element
                elseif (depth_avg < 0) then
-#if 0
+#if 1
 #ifdef CMPI
                   write (*, *) 'PROC ', MYPROC, ' IS ABORTING DUE TO negative depth'
                   call MPI_ABORT(MPI_COMM_WORLD, MYPROC)
@@ -1635,7 +1644,7 @@ contains
                do J = 1, NO_NBORS
                   NBOR_EL = ELETAB(I, 1 + J)
 
-                  IF(noff(NBOR_EL).EQ.0) CYCLE ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
+                  !IF(noff(NBOR_EL).EQ.0) CYCLE ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
 
                   ZE_DG(J) = ZE(1, NBOR_EL, IRK + 1)
 
