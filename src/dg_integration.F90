@@ -379,26 +379,6 @@ contains
 
          end subroutine FLOW_EDGE_HYDRO
 !
-!     SUBROUTINE INTERNAL_EDGE_HYDRO( )
-!
-!     This subroutine does the following:
-!
-!     1.  Calculates the values of the necessary variables at the edge
-!     gauss points for INTERNAL edges
-!     2.  Calls the appropriate subroutine to compute the flux at
-!     these points.
-!     3.  Calls the appropriate subroutine to compute the boundary
-!     integrals.
-!
-!     Written by Ethan Kubatko (06-11-2004)
-!
-!     01-10-2011 - cem - adapted for p_enrichment and multicomponent
-!     11-11-2011 - cem - adapted for layered sediment
-!
-!-----------------------------------------------------------------------
-!
-!     01-02-2007, sb, Modified for LDG
-!     C***********************************************************************
          subroutine jump_EDGE_HYDRO(IRK)
 
 !.....Use appropriate modules
@@ -491,9 +471,6 @@ contains
                      end do
 
                      jump = ze_in-ze_ex
-                     if (abs(jump) < 1d-13) then
-                       jump = 0.d0
-                     endif
 
                      jump1x = jump1x + phi1_edge*NX*jump*wegp(I,1)
                      jump2x = jump2x + phi2_edge*NX*jump*wegp(I,1)
@@ -501,21 +478,6 @@ contains
                      jump2y = jump2y + phi2_edge*NY*jump*wegp(I,1)
 
                   enddo quad
-#if 0
-               wet: if ((WDFLG(EL_IN) == 1) .and. (WDFLG(EL_EX) == 0)) then
-                  jumpX(n1) = jumpX(n1) - jump1x*XLEN(GED) / 2.d0
-                  jumpX(n2) = jumpX(n2) - jump2x*XLEN(GED) / 2.d0
-                  jumpY(n1) = jumpY(n1) - jump1Y*XLEN(GED) / 2.d0
-                  jumpY(n2) = jumpY(n2) - jump2Y*XLEN(GED) / 2.d0
-               elseif ((WDFLG(EL_IN) == 0) .and. (WDFLG(EL_EX) == 0)) then
-                 cycle
-               else
-                  jumpX(n1) = jumpX(n1) + jump1x*XLEN(GED) / 2.d0
-                  jumpX(n2) = jumpX(n2) + jump2x*XLEN(GED) / 2.d0
-                  jumpY(n1) = jumpY(n1) + jump1Y*XLEN(GED) / 2.d0
-                  jumpY(n2) = jumpY(n2) + jump2Y*XLEN(GED) / 2.d0
-               end if wet
-#else
                wet: if ((WDFLG(EL_IN) == 1) .and. (WDFLG(EL_EX) == 1)) then
                   jumpX(n1) = jumpX(n1) + jump1x*XLEN(GED) / 2.d0
                   jumpX(n2) = jumpX(n2) + jump2x*XLEN(GED) / 2.d0
@@ -523,7 +485,6 @@ contains
                   jumpY(n2) = jumpY(n2) + jump2Y*XLEN(GED) / 2.d0
                 endif wet
                
-#endif
             end do
 
          end subroutine jump_EDGE_HYDRO
@@ -973,7 +934,6 @@ contains
             node_area = 0.d0
             node_ze = 0.d0
             do I = 1, MNE
-               !if (.true.) then
                if (NOFF(I) == 1) then
                   N1 = NM(I, 1)
                   N2 = NM(I, 2)
@@ -1470,9 +1430,6 @@ contains
             real(sz),  value :: ZE_IN, ZE_EX, HB_IN, HB_EX
             real(sz),  value :: U_IN, V_IN, U_EX, V_EX, NX, NY, SFAC_IN, SFAC_EX
 
-            if (abs(ze_in-ze_ex) < 1d-14) then
-              ze_in = ze_ex
-              endif
            if (fluxtype == 1) then
              numerical_flux = roe_FLUX(ZE_IN, ZE_EX, HB_IN, HB_EX, U_IN, V_IN, &
                                          U_EX, V_EX, NX, NY, SFAC_IN, SFAC_EX)

@@ -767,8 +767,8 @@ C      DispY=0.D0
       DO I=1,NP
          NCI=NODECODE(I)
          if (DG_CONT) then
-            mom_lv_x(i) = mom_lv_x(i) + dt*g*jumpX(i)
-            mom_lv_y(i) = mom_lv_y(i) + dt*g*jumpY(i)
+            mom_lv_x(i) = mom_lv_x(i) + 3.d0*dt*g*jumpX(i)
+            mom_lv_y(i) = mom_lv_y(i) + 3.d0*dt*g*jumpY(i)
          endif
          IF (TotalArea(I).ne.0.d0) THEN
             IF (CME_AreaInt_Corr) THEN       !Correct area integration
