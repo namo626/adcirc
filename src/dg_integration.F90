@@ -188,7 +188,6 @@ contains
          call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
 #endif
 
-      call jump_EDGE_HYDRO(IRK+1)
          call slopelimiter(IRK)
 
 #ifdef CMPI
@@ -203,6 +202,7 @@ contains
             ZE(K, J, 1) = ZE(K, J, NRK + 1)
          end do
       end do
+      call jump_EDGE_HYDRO(1)
 
 !.....Zero out the RK stage arrays
       do KK = 2, NRK + 1
@@ -218,11 +218,9 @@ contains
 
 #ifdef CMPI
       call UPDATER(ETA2, uu1, vv1, 3)
-      !CALL UPDATER(UU2,VV2,DUMY1,2)
 #endif
 
 
-      !call computeOceanElems()
 
       call modal_to_nodal(ze(:,:,1), ze_nodal(:,:,2))
       call computeOceanPressure(timeh, .false.)
@@ -970,51 +968,6 @@ contains
             integer ::   kk, i, n1, n2, n3, no_nbors, nbor_el, k, j
             real(sz) ::  ze1, ze2, ze3, ze_dg, area_sum, area, depth
             real(sz) :: node_area(MNP), node_ze(MNP), hb_dg
-#if 0
-         DO I = 1,MNP
-            NO_NBORS = EL_COUNT(I)
-            AREA_SUM = 0
-
-            nbor_loop1: DO J = 1,NO_NBORS
-               NBOR_EL = ELETAB(I,1+J)
-
-               !IF(WDFLG(NBOR_EL).EQ.0) CYCLE  ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
-
-               AREA = 0.5*AREAS(NBOR_EL)
-               AREA_SUM = AREA_SUM + AREA
-
-            enddo nbor_loop1
-
-
-            ETA2(I) = 0.0
-            nbor_loop2: DO J = 1,NO_NBORS
-               NBOR_EL = ELETAB(I,1+J)
-
-            !IF(WDFLG(NBOR_EL).EQ.0) CYCLE  ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
-
-            ! Find the corner of element J coresponding to node I
-            !K = findloc(NM(NBOR_EL,:), value=I, dim=1)
-               do K = 1,3
-                  if (NM(NBOR_EL,K) .eq. I) exit
-               end do
-
-            ZE_DG = ze(1,NBOR_EL,1)
-            HB_DG = hb(1,NBOR_EL,1)
-
-            DO KK = 2,DOFH
-               ZE_DG = ZE_DG+PHI_CORNER(KK,K,1)*ze(KK,NBOR_EL,1)
-               HB_DG = HB_DG+PHI_CORNER(KK,K,1)*hb(KK,NBOR_EL,1)
-            ENDDO
-
-
-            AREA = 0.50*AREAS(NBOR_EL)/AREA_SUM
-            DEPTH = ZE_DG + HB_DG
-            ETA2(I) = ETA2(I) + AREA*ZE_DG
-
-            if (etamax(i).lt.eta2(i)) etamax(i)=eta2(i)
-          ENDDO nbor_loop2
-       ENDDO
-#else
 !.....Transform from modal coordinates to nodal coordinates and average
 !.....to single nodal values
             node_area = 0.d0
@@ -1060,7 +1013,6 @@ contains
                   nodecode(i) = 0
                endif
             end do
-#endif
          end subroutine WRITE_RESULTS
 
          subroutine projectMomentum()
@@ -1269,14 +1221,24 @@ contains
                    vv1(nm(j,:)) = 0d0
 #endif
                elseif (depth_avg <= H0 + SMALL) then
-! If mean value is less than H1, then set the whole element to that depth
-                  ze_hat(:) = depth_avg - DP(nm(j, :))
-                  NOFF(j) = 0
-                  ! reproject into DG basis
-                  ZE(1, J, irk) = 1.d0/3.d0*(ze_hat(1) + ze_hat(2) + ze_hat(3))
-                  ZE(2, J, irk) = -1.d0/6.d0*(ze_hat(1) + ze_hat(2)) + 1.d0/3.d0*ze_hat(3)
-                  ZE(3, J, irk) = -0.5d0*ze_hat(1) + 0.5d0*ze_hat(2)
+                 if (NOFF(j) == 1) then
+                   ! If mean value is less than H1, then set the whole element to that depth
+                   ze_hat(:) = depth_avg - DP(nm(j, :))
+                   NOFF(j) = 0
+                   ! reproject into DG basis
+                   ! ZE(1, J, irk) = 1.d0/3.d0*(ze_hat(1) + ze_hat(2) + ze_hat(3))
+                   ! ZE(2, J, irk) = -1.d0/6.d0*(ze_hat(1) + ze_hat(2)) + 1.d0/3.d0*ze_hat(3)
+                   ! ZE(3, J, irk) = -0.5d0*ze_hat(1) + 0.5d0*ze_hat(2)
+                  endif
                else
+                 if (it == 1) then
+                   !print *, j
+                 endif
+                 if (modulo(it, 1800) == 0) then
+                   if (j == 9) then
+                     print *, 'Mass = ', ze(1,j, 1)
+                   endif
+                 endif
                   call sort(3, depth, inds)
                   m1 = inds(1)
                   m2 = inds(2)
@@ -1313,7 +1275,6 @@ contains
 ! No need to reproject mode 1 since mass is conserved
                ZE(2, J, irk) = -1.d0/6.d0*(ze_hat(1) + ze_hat(2)) + 1.d0/3.d0*ze_hat(3)
                ZE(3, J, irk) = -0.5d0*ze_hat(1) + 0.5d0*ze_hat(2)
-
                end if dry_case
 
 

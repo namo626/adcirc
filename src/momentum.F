@@ -303,8 +303,9 @@ C     WJP: initialize baroclinic pressure gradients to zero
       DBCPDX1A = 0d0; DBCPDX2A = 0d0; DBCPDX3A = 0d0;
       DBCPDY1A = 0d0; DBCPDY2A = 0d0; DBCPDY3A = 0d0;
 
+      ! initial perturbation test
       if (it == 1) then
-         !vv1 = vv1 + 1d-5
+         vv1 = vv1 + 1d-11
       endif
 
 
@@ -516,8 +517,10 @@ C...  WJP: For the new dispersion relation
             Cfac2 = (1.0D0 - 0.25D0*Ma2 - Ad*H2Avg**Bd)**2
          ENDIF
 
-         DBTPDXA = 0.5D0*(Cfac1*DBTPDX1A + Cfac2*DBTPDX2A)
-         DBTPDYA = 0.5D0*(Cfac1*DBTPDY1A + Cfac2*DBTPDY2A)
+c$$$         DBTPDXA = 0.5D0*(Cfac1*DBTPDX1A + Cfac2*DBTPDX2A)
+c$$$         DBTPDYA = 0.5D0*(Cfac1*DBTPDY1A + Cfac2*DBTPDY2A)
+         DBTPDXA =  Cfac2*DBTPDX2A
+         DBTPDYA =  Cfac2*DBTPDY2A
  
 C...  WJP: Compute the baroclinic pressure gradient from a 3D ocean model
          IF (CBaroclinic) THEN
