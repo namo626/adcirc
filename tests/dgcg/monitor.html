@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DG-CG monitor</title>
+<style>
+  :root { --bg:#fafafa; --fg:#1d1d1f; --mute:#6b6b70; --line:#dedee3; --acc:#2563eb;
+          --run:#2563eb; --ok:#15803d; --bad:#b91c1c; --idle:#6b6b70; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#16161a; --fg:#e7e7ea; --mute:#9a9aa2; --line:#2e2e35; --acc:#60a5fa;
+            --run:#60a5fa; --ok:#4ade80; --bad:#f87171; --idle:#9a9aa2; }
+    img.plot { filter: none; background:#fff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg);
+         display:grid; grid-template-columns: 240px 1fr; height:100vh; }
+  nav { border-right:1px solid var(--line); overflow:auto; padding:12px 0; }
+  nav h1 { font-size:15px; margin:0 16px 10px; }
+  nav a { display:flex; justify-content:space-between; gap:8px; padding:6px 16px; color:inherit;
+          text-decoration:none; cursor:pointer; }
+  nav a:hover { background:color-mix(in srgb, var(--acc) 8%, transparent); }
+  nav a.sel { background:color-mix(in srgb, var(--acc) 16%, transparent); }
+  .badge { font-size:11px; padding:1px 7px; border-radius:9px; border:1px solid currentColor; white-space:nowrap; }
+  .running { color:var(--run); } .finished { color:var(--ok); } .aborted { color:var(--bad); }
+  .stopped, .not.started { color:var(--idle); }
+  main { overflow:auto; padding:16px 24px 40px; }
+  h2 { margin:0 0 4px; font-size:18px; }
+  h3 { margin:24px 0 8px; font-size:15px; }
+  .sub { color:var(--mute); margin-bottom:12px; }
+  .stats { display:flex; flex-wrap:wrap; gap:10px 28px; margin:8px 0; }
+  .stats div span { display:block; color:var(--mute); font-size:12px; }
+  .stats div b { font-weight:600; font-variant-numeric:tabular-nums; }
+  .bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; max-width:720px; }
+  .bar div { height:100%; background:var(--acc); width:0; transition:width .4s; }
+  .err { color:var(--bad); margin:8px 0; font-family:ui-monospace, monospace; font-size:12px; }
+  .controls { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin-bottom:8px; }
+  .controls input[type=range] { width:320px; }
+  .controls input[type=text] { width:80px; }
+  .plotwrap { position:relative; display:inline-block; max-width:100%; }
+  img.plot { max-width:100%; display:block; border:1px solid var(--line); background:#fff; }
+  #zoombox { position:absolute; border:1px dashed #000; background:rgba(37,99,235,.15); display:none; pointer-events:none; }
+  pre { background:color-mix(in srgb, var(--fg) 5%, transparent); padding:10px; overflow:auto;
+        max-height:320px; font-size:12px; border-radius:4px; }
+  .hint { color:var(--mute); font-size:12px; }
+  button, select, input { font:inherit; }
+</style>
+</head>
+<body>
+<nav>
+  <h1>DG-CG runs</h1>
+  <div id="runs"></div>
+</nav>
+<main>
+  <div id="empty" class="sub">Select a run.</div>
+  <div id="view" hidden>
+    <h2 id="name"></h2>
+    <div class="sub" id="title"></div>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="stats" id="stats"></div>
+    <div class="err" id="error"></div>
+
+    <h3>Field</h3>
+    <div class="controls">
+      <select id="var">
+        <option value="zeta">elevation ζ</option>
+        <option value="speed">speed |u|</option>
+        <option value="depth">total depth H</option>
+        <option value="bathy">bathymetry b</option>
+        <option value="bowl_err" id="opt_bowl" hidden>bowl error ζ − ζ_exact</option>
+      </select>
+      <input type="range" id="snap" min="0" max="0" value="0">
+      <span id="snaplabel" class="hint"></span>
+      <button id="play">▶</button>
+      <label><input type="checkbox" id="follow" checked> latest</label>
+      <label><input type="checkbox" id="mesh"> mesh</label>
+      <label id="arrowsl"><input type="checkbox" id="arrows"> arrows</label>
+      <label>min <input type="text" id="vmin" placeholder="auto"></label>
+      <label>max <input type="text" id="vmax" placeholder="auto"></label>
+      <button id="reset">reset zoom</button>
+    </div>
+    <div class="plotwrap" id="plotwrap">
+      <img class="plot" id="field" alt="" draggable="false">
+      <div id="zoombox"></div>
+    </div>
+    <div class="hint">Drag on the plot to zoom; double-click or “reset zoom” to see the whole mesh. Grey = dry.</div>
+
+    <h3>Mass balance</h3>
+    <img class="plot" id="mass" alt="">
+
+    <h3>log.txt (tail)</h3>
+    <pre id="log"></pre>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let current = null, status = null, zoom = null, meta = null, playing = null;
+let lastMassMtime = null, fieldReq = 0, fieldKey = null;
+
+function fmtTime(s) {
+  if (s == null) return "–";
+  if (s < 120) return s.toFixed(0) + " s";
+  if (s < 7200) return (s / 60).toFixed(1) + " min";
+  return (s / 3600).toFixed(2) + " h";
+}
+const fmtE = v => v == null ? "–" : Number(v).toExponential(2);
+
+async function getJSON(url) {
+  const r = await fetch(url, {cache: "no-store"});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  return r.json();
+}
+
+async function loadRuns() {
+  let runs;
+  try { runs = await getJSON("/api/runs"); } catch (e) { return; }
+  const box = $("runs");
+  box.innerHTML = "";
+  for (const r of runs) {
+    const a = document.createElement("a");
+    a.className = r.name === current ? "sel" : "";
+    a.innerHTML = `<span></span><span class="badge ${r.state}">${r.state}</span>`;
+    a.firstChild.textContent = r.name;
+    a.onclick = () => select(r.name);
+    box.appendChild(a);
+  }
+  if (!current) {
+    const pick = runs.find(r => r.state === "running") || runs[0];
+    if (pick) select(pick.name);
+  }
+}
+
+function select(name) {
+  if (name === current) return;
+  current = name; zoom = null; lastMassMtime = null; fieldKey = null; status = null;
+  stopPlay();
+  location.hash = encodeURIComponent(name);
+  $("empty").hidden = true; $("view").hidden = false;
+  $("follow").checked = true;
+  for (const a of $("runs").children) a.classList.toggle("sel", a.firstChild.textContent === name);
+  refresh();
+}
+
+function snapTimes() {
+  if (!status) return [];
+  return $("var").value === "speed" ? status.snaps64 : status.snaps63;
+}
+
+async function refresh() {
+  if (!current) return;
+  const name = current;
+  let s;
+  try { s = await getJSON("/api/run?run=" + encodeURIComponent(name)); }
+  catch (e) { $("error").textContent = String(e); return; }
+  if (name !== current) return;
+  status = s;
+  $("name").textContent = s.name;
+  $("title").textContent = `${s.title || ""}   ·   ${s.np ?? "?"} nodes, ${s.ne ?? "?"} elements`;
+  $("bar").style.width = s.progress != null ? Math.min(100, 100 * s.progress).toFixed(1) + "%" : "0";
+  const m = s.mass || {};
+  const items = [
+    ["state", `<span class="${s.state}">${s.state}</span>${s.pid ? " (pid " + s.pid + ")" : ""}`],
+    ["simulated", `${fmtTime(s.sim_time)} / ${fmtTime(s.sim_total)}` +
+                  (s.progress != null ? ` (${(100 * s.progress).toFixed(1)}%)` : "")],
+    ["wall elapsed", fmtTime(s.elapsed)], ["ETA", fmtTime(s.eta)], ["dt", s.dt ? s.dt + " s" : "–"],
+    ["steps (mass file)", m.steps ?? "–"], ["max |global err|/V0", fmtE(m.max_rel_global)],
+    ["max |r_K|/A_K", fmtE(m.max_local) + " m"], ["wet elements", m.n_wet ?? "–"],
+  ];
+  $("stats").innerHTML = items.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
+  $("error").textContent = s.error || "";
+  const pre = $("log"), atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+  pre.textContent = s.log_tail;
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+  $("opt_bowl").hidden = !s.is_bowl;
+  if (!s.is_bowl && $("var").value === "bowl_err") $("var").value = "zeta";
+  $("arrowsl").hidden = $("var").value !== "speed";
+
+  if (s.mass_mtime !== lastMassMtime) {
+    lastMassMtime = s.mass_mtime;
+    $("mass").src = `/plot/mass.png?run=${encodeURIComponent(name)}&w=${plotWidth()}&_=${Date.now()}`;
+  }
+  updateSlider();
+  drawField();
+}
+
+function updateSlider() {
+  const t = snapTimes(), sl = $("snap");
+  const n = $("var").value === "bathy" ? 0 : t.length;
+  sl.max = Math.max(0, n - 1);
+  sl.disabled = n <= 1;
+  if ($("follow").checked) sl.value = sl.max;
+  const k = +sl.value;
+  $("snaplabel").textContent = $("var").value === "bathy" ? "" :
+    n ? `${k + 1}/${n}   t = ${fmtTime(t[k])}` : "no snapshots yet";
+}
+
+function plotWidth() {
+  return Math.max(5, Math.min(14, ($("view").clientWidth - 20) / 100)).toFixed(1);
+}
+
+async function drawField() {
+  if (!status) return;
+  const v = $("var").value, n = snapTimes().length;
+  if (v !== "bathy" && n === 0) { $("field").removeAttribute("src"); return; }
+  const p = new URLSearchParams({run: current, var: v, k: v === "bathy" ? 0 : $("snap").value,
+                                 w: plotWidth(), h: (plotWidth() * 0.62).toFixed(1)});
+  if ($("mesh").checked) p.set("mesh", "1");
+  if (v === "speed" && $("arrows").checked) p.set("arrows", "1");
+  if ($("vmin").value.trim()) p.set("vmin", $("vmin").value.trim());
+  if ($("vmax").value.trim()) p.set("vmax", $("vmax").value.trim());
+  if (zoom) for (const k of ["xmin", "xmax", "ymin", "ymax"]) p.set(k, zoom[k]);
+  const key = p.toString();
+  if (key === fieldKey) return;
+  const req = ++fieldReq;
+  const r = await fetch("/plot/field.png?" + key, {cache: "no-store"});
+  if (req !== fieldReq) return;
+  if (!r.ok) { $("error").textContent = (await r.json().catch(() => ({}))).error || r.statusText; return; }
+  meta = JSON.parse(r.headers.get("X-Plot-Meta") || "null");
+  const url = URL.createObjectURL(await r.blob());
+  const img = $("field"), old = img.src;
+  img.src = url;
+  if (old && old.startsWith("blob:")) URL.revokeObjectURL(old);
+  fieldKey = key;
+}
+
+// ---- drag to zoom
+(function () {
+  const img = $("field"), box = $("zoombox");
+  let start = null;
+  const rel = e => { const r = img.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+  function toData([fx, fy]) {
+    const [x0, y0, x1, y1] = meta.box;
+    const u = (fx - x0) / (x1 - x0), w = (fy - y0) / (y1 - y0);
+    return [meta.xlim[0] + u * (meta.xlim[1] - meta.xlim[0]), meta.ylim[1] - w * (meta.ylim[1] - meta.ylim[0])];
+  }
+  img.addEventListener("mousedown", e => { if (meta) { start = rel(e); e.preventDefault(); } });
+  window.addEventListener("mousemove", e => {
+    if (!start) return;
+    const cur = rel(e), r = img.getBoundingClientRect();
+    box.style.display = "block";
+    box.style.left = Math.min(start[0], cur[0]) * r.width + "px";
+    box.style.top = Math.min(start[1], cur[1]) * r.height + "px";
+    box.style.width = Math.abs(cur[0] - start[0]) * r.width + "px";
+    box.style.height = Math.abs(cur[1] - start[1]) * r.height + "px";
+  });
+  window.addEventListener("mouseup", e => {
+    if (!start) return;
+    const end = rel(e); box.style.display = "none";
+    const s = start; start = null;
+    if (Math.abs(end[0] - s[0]) < 0.01 || Math.abs(end[1] - s[1]) < 0.01) return;
+    const a = toData(s), b = toData(end);
+    zoom = {xmin: Math.min(a[0], b[0]), xmax: Math.max(a[0], b[0]), ymin: Math.min(a[1], b[1]), ymax: Math.max(a[1], b[1])};
+    drawField();
+  });
+  img.addEventListener("dblclick", () => { zoom = null; drawField(); });
+})();
+
+// ---- controls
+function stopPlay() { if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; } }
+$("play").onclick = () => {
+  if (playing) return stopPlay();
+  $("follow").checked = false;
+  $("play").textContent = "❚❚";
+  playing = setInterval(() => {
+    const sl = $("snap");
+    if (+sl.value >= +sl.max) { stopPlay(); return; }
+    sl.value = +sl.value + 1; updateSlider(); drawField();
+  }, 700);
+};
+$("snap").oninput = () => { $("follow").checked = +$("snap").value === +$("snap").max; updateSlider(); drawField(); };
+$("var").onchange = () => { $("arrowsl").hidden = $("var").value !== "speed"; $("vmin").value = $("vmax").value = ""; updateSlider(); drawField(); };
+for (const id of ["mesh", "arrows", "follow"]) $(id).onchange = () => { updateSlider(); drawField(); };
+for (const id of ["vmin", "vmax"]) $(id).onchange = drawField;
+$("reset").onclick = () => { zoom = null; drawField(); };
+
+// ---- polling: faster while the selected run is running
+async function tick() {
+  await loadRuns();
+  if (!playing) await refresh();
+  setTimeout(tick, status && status.state === "running" ? 3000 : 10000);
+}
+const fromHash = decodeURIComponent(location.hash.slice(1));
+if (fromHash) select(fromHash);
+tick();
+</script>
+</body>
+</html>
