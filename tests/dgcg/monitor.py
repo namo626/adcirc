@@ -69,8 +69,10 @@ class Mesh:
         with open(path) as f:
             self.title = f.readline().strip()
             ne, npn = map(int, f.readline().split()[:2])
-            nodes = np.loadtxt(f, max_rows=npn)
-            elems = np.loadtxt(f, max_rows=ne, dtype=np.int64)
+            # Take only the leading fields: lines may carry trailing "! ..."
+            # comments, which ADCIRC's list-directed reads ignore.
+            nodes = np.array([f.readline().split()[:4] for _ in range(npn)], dtype=float)
+            elems = np.array([f.readline().split()[:5] for _ in range(ne)], dtype=np.int64)
         self.x, self.y, self.dp = nodes[:, 1], nodes[:, 2], nodes[:, 3]
         self.tri = elems[:, 2:5] - 1
         self.npn, self.ne = npn, ne
