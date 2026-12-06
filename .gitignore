@@ -45,3 +45,6 @@ work/util/*
 .idea/
 .vscode/
 .project
+
+# Local research papers (not redistributable)
+papers/

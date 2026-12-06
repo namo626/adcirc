@@ -1,0 +1,124 @@
+# CLAUDE.md
+
+This is ADCIRC with a research extension on branch `namo626/dg-cg`. The extension
+solves the continuity equation with a discontinuous Galerkin (DG) method and the
+momentum equations with ADCIRC's usual continuous Galerkin (CG) method. It is based
+on Dawson & Proft (2002), and the DG code is ported from DG-SWEM. Unless stated
+otherwise, "the method" below means this DG-CG coupling and not stock ADCIRC.
+
+## Research context: read these first
+
+- **`papers/dgcg.pdf`**: a 3-page summary of the method covering the math,
+  discretization, subroutine map, and wet/dry treatment. Read it before proposing
+  changes to the DG solver, the DG/CG coupling, wet/dry, or the momentum pressure
+  terms. Equation numbers in this file, such as "(4)", refer to this PDF.
+- Background papers in `papers/`. Read only the relevant ones, and read
+  page ranges because they are long:
+  - Dawson & Proft 2002: the original coupled CG/DG SWE method that this work extends.
+  - Kubatko et al. 2006: hp-DG for SWE. This is the basis of DG-SWEM, the Dubiner
+    basis, the quadrature, and the slope limiter.
+  - Bunya et al. 2009: the RKDG wetting/drying scheme. "Eq. 24" and "Eq. 40" in the
+    code and summary refer to this paper.
+  - Luettich, ADCIRC v44 formulation: the CG momentum discretization, lumping,
+    and the GWCE that this method replaces.
+
+## The method in brief
+
+- Equations: non-conservative 2D SWE with `H = b + ζ`, where bathymetry `b` (`DP`)
+  is positive downward.
+- Continuity: linear DG with the Dubiner modal basis, so the 3x3 elemental mass
+  matrix is diagonal. The numerical flux is local Lax–Friedrichs. Elevation is
+  stored as modal coefficients `ZE(dof, elem, stage)`.
+- Momentum: linear CG with a lumped mass matrix. Because ζ_h is discontinuous, the
+  pressure gradient is written weakly: the sum of elementwise gradients ∇_h ζ_h plus
+  the interior-edge jump term `-g Σ_F <[ζ_h], w·n_F>`, eq. (4).
+- Time stepping: forward Euler for DG, eq. (5). SSPRK is also available by changing
+  `RK_STAGE`/`RK_ORDER`, which are hard-coded to 1 in `PREP_DG` (`src/dg.F90`). Within step n, solve ζ^{n+1} from (ζ^n, u^n) first, then
+  solve u^{n+1} from (ζ^{n+1}, u^n). The momentum equation uses only the *future*
+  elevation in the pressure term (no time averaging) to stay consistent with forward
+  Euler.
+- Wet/dry: Bunya et al. 2009, applied at the *start* of each step:
+  `ζ^{n+1} = ΛΠ_h{ MΠ_h ζ^n + Δt M^{-1} L(MΠ_h ζ^n, u^n) }`, eq. (6).
+  Momentum redistribution (Bunya Eq. 24) is deliberately skipped because nodal CG
+  velocity makes it ambiguous. ADCIRC's own wet/dry (`computeWettingAndDrying`) is
+  bypassed when `DG_CONT` is set.
+
+## How to enable
+
+Set the last digit of `IM` in `fort.15` to 4, which sets `DG_CONT = .TRUE.`
+(parsed in `src/read_input.F` and in `prep/presizes.F` for adcprep). A last digit
+of 5 or 6 also enables DG, with constant or R-CLIPER rain via
+`src/dg_precipitation.F90`. Rain is not covered by the summary PDF.
+
+## Math → code map
+
+| Concept | Location |
+|---|---|
+| DG state, allocation, quadrature, basis, edge data | `src/dg.F90` (`PREP_DG`, `CREATE_EDGE_DATA`, `QUADRATURE`, `ORTHOGONAL_BASIS`, `RK_TIME`, `modal_to_nodal`) |
+| Main DG step, eqs. (5)/(6) | `src/dg_integration.F90: DG_HYDRO_TIMESTEP` (called from `src/timestep.F` in place of `solveGWCE`) |
+| Area integral `(∇v, F)_K` | `RHS_DG_HYDRO` |
+| Interior edge flux `<F̂·n, v>` (LLF, wet/dry edge rules) | `INTERNAL_EDGE_HYDRO` |
+| Elevation-specified (ocean) boundary edges | `ocean_edge_hydro` |
+| Flux-specified boundary edges | `FLOW_EDGE_HYDRO` |
+| Projection P: nodal `UU1/VV1` → Dubiner modes | `projectMomentum` (hard-coded linear Dubiner coefficients) |
+| Positive-depth operator MΠ_h and wet/dry status update (Bunya Eq. 40) | `positive_depth` |
+| Slope limiter ΛΠ_h | `SLOPELIMITER` |
+| Pressure-jump term in eq. (4) → nodal `jumpX/jumpY` | `jump_EDGE_HYDRO` |
+| DG → nodal `ETA2` (area-weighted average) and `NODECODE` | `WRITE_RESULTS` |
+| Exact elevation at ocean boundary nodes for the pressure gradient | `computeOceanPressure` (writes `PETA1/PETA2` and then overwrites `ETA2`) |
+| Elementwise ∇_h ζ_h and the jump term in momentum | `src/momentum.F: Mom_Eqs_New_NC` (uses `ze_nodal`, then adds `3*dt*g*jumpX/Y` to `MOM_LV_X/Y` before the `TotalArea` normalization) |
+| Element-based MPI halo exchange | `src/messenger_elem.F90` (`updater_elem_mod`); nodal exchange stays in `messenger.F` |
+| Domain decomposition for DG element/edge data | `prep/decomp.F`, `prep/prep.F`, `prep/adcprep.F` (`DG_CONT` branches) |
+
+### Key variables
+
+- `ZE(k, j, s)`: modal elevation coefficients (dof k, element j, RK stage s).
+  `ZE(:,:,1)` holds the current solution.
+- `ze_nodal(3, elem, 1|2)`: discontinuous per-element vertex values at the old and
+  new time levels. Momentum uses these instead of `ETA1/ETA2`.
+- `NOFF`: elemental wet/dry flag ω_K (1 = wet). It is copied to `WDFLG` inside the
+  DG solver.
+- `NODECODE`: nodal wet/dry flag. With `DG_CONT` it is set only in `WRITE_RESULTS`.
+- `ETA2`: nodal elevation, used *only* for output and bottom friction
+  (`nodalattr.F: apply2dbottomfriction`). It is not the DG solution.
+- `PHI_CORNER`, `PHI_EDGE`, `PHI_AREA`: the Dubiner basis evaluated at element
+  vertices, edge quadrature points, and area quadrature points.
+- Edge connectivity: `NIEDS/NIEDN` for interior edges, `NEDEL` for the elements
+  on each edge, `NEDNO` for the nodes on each edge, `NEDSD` for the local edge
+  index, `COSNX/SINNX` for normals, and `XLEN` for lengths.
+
+## Conventions and gotchas
+
+- A modal ↔ vertex conversion for linear Dubiner appears inline in several places:
+  `ZE1 = (z1+z2+z3)/3`, `ZE2 = -(z1+z2)/6 + z3/3`, `ZE3 = (z2-z1)/2`.
+  Mode 1 is the element mean, so mass-conserving edits change only modes 2 and 3.
+- Jump sign convention: `[ζ] = ζ⁻ − ζ⁺`, with `n_F` pointing from the interior (−)
+  element to the exterior (+) element (`EL_IN → EL_EX`).
+- The pressure gradient uses *exact* specified elevations at ocean-boundary nodes,
+  not the weakly enforced DG values. The summary PDF notes that the DG values were
+  inaccurate there.
+- The debug checks (`check_bathy`, `check_element_depth`, `check_edge_depth`) are
+  wrapped in `#ifndef NDEBUG`. CMake does not add `-DNDEBUG` to the Fortran flags
+  by default, so these checks run every RK stage unless you pass the flag yourself.
+- `src/dg.F90` is a large port from DG-SWEM, and much of it (higher-p and
+  general-quadrature code) is unused at p=1. Prefer small, targeted edits there.
+- Fortran sources mix fixed form (`.F`) and free form (`.F90`). Match the form of
+  the file you are editing.
+
+## Build
+
+CMake + Ninja in `build/`, using gfortran and NetCDF, with the `RelWithDebInfo`
+build type:
+
+```bash
+cmake --build build            # builds adcirc, padcirc, adcprep
+```
+
+See `BUILD.md` for configuring from scratch. `work/` holds the legacy makefiles,
+which are not used for this branch.
+
+## Testing / validation
+
+<!-- TODO(user): fill in the test cases (location, fort.15 settings), the commands to
+     run them in serial and in parallel, and how results are judged (reference
+     solutions, mass conservation checks, comparison against GWCE runs). -->
