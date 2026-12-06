@@ -18,7 +18,7 @@ MODULE DG
    public :: psi2, psi3, psi1, etiminc_dg
    public :: edgeq, nfeds, qtratio
    public :: nfedn, fluxtype, jumpX, jumpY
-   public :: ocean_p_mode, ob_noadv
+   public :: ocean_p_mode, ob_noadv, trace_node, front_noadv, front_node
 
    ! EXPERIMENT (ADCIRC_DG_OCEANP): how the momentum pressure gradient treats
    ! elevation-specified (ocean) boundary nodes.
@@ -30,6 +30,14 @@ MODULE DG
    ! EXPERIMENT (ADCIRC_DG_OBNOADV=1): drop momentum advection in elements that
    ! touch an elevation-specified boundary node.
    logical :: ob_noadv = .false.
+   ! DIAGNOSTIC (ADCIRC_DG_TRACENODE=N): print momentum terms and adjacent element
+   ! depths for node N every step (serial).
+   integer :: trace_node = 0
+   ! EXPERIMENT (ADCIRC_DG_FRONTNOADV=1): drop momentum advection in elements with a
+   ! front node, i.e. a node that also belongs to a dry element. front_node is
+   ! set every step by momentum_area (dg_integration.F90).
+   logical :: front_noadv = .false.
+   logical, allocatable :: front_node(:)
 
    protected :: nedel, neled
    protected :: g2root, slopeflag

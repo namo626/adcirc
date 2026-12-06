@@ -168,7 +168,8 @@ C*******************************************************************************
 
       SUBROUTINE Mom_Eqs_New_NC(it)
       use DG, only : ze, modal_to_nodal, ze_nodal, jumpX, jumpY,
-     &               ocean_p_mode, ob_noadv
+     &               ocean_p_mode, ob_noadv, trace_node,
+     &               front_noadv, front_node
       USE GLOBAL, ONLY : UU2, VV2, QX2, QY2, ALPHAL, CBaroclinic, C3D, IDEN,
      &  CME_AreaInt_Corr, CME_AreaInt_Orig, CME_LS_IBPQ, CME_LS_IBPSQ,
      &  CME_LS_IBPSV, CSmag_Eh, Smag_Comp_Flag, CTIP, DT, CME_LS_IBPV,
@@ -224,7 +225,7 @@ C... SB
       INTEGER NBDI
       INTEGER NNFirst
 
-      REAL(8) ADVFAC
+      REAL(8) ADVFAC, TRADVX, TRADVY, TRPX, TRPY, TRTA
       REAL(8) BTP1N1, BTP1N2, BTP1N3, BTP2N1, BTP2N2, BTP2N3
       REAL(8) DBTPDXA, DBTPDYA, DBTPDX1A, DBTPDY1A, DBTPDX2A, DBTPDY2A
       REAL(8) DBCPDX1A, DBCPDY1A, DBCPDX2A, DBCPDY2A
@@ -305,6 +306,7 @@ C     WJP: initialize baroclinic pressure gradients to zero
       DBCPDY1A = 0d0; DBCPDY2A = 0d0; DBCPDY3A = 0d0;
 
 
+      TRADVX=0.D0; TRADVY=0.D0; TRPX=0.D0; TRPY=0.D0
       DO IE=1,NE
 
 C...  SET NODAL VALUES FOR EACH ELEMENT
@@ -638,6 +640,11 @@ C...  an elevation-specified boundary node
             IF (ANY(NBD == NM1).OR.ANY(NBD == NM2).OR.ANY(NBD == NM3))
      &         ADVFAC = 0.D0
          ENDIF
+C...  EXPERIMENT (ADCIRC_DG_FRONTNOADV=1): no advection in front elements
+         IF (DG_CONT.AND.front_noadv) THEN
+            IF (front_node(NM1).OR.front_node(NM2).OR.front_node(NM3))
+     &         ADVFAC = 0.D0
+         ENDIF
 C
 C...  LOAD NON-LUMPED ELEMENTAL COMPONENTS FOR X-MOMENTUM EQUATION INTO
 C...  TEMP_LV_A VECTOR FOR NODE NM1
@@ -756,6 +763,15 @@ C     Original (incorrect) area integration - for historical comparison
          MOM_LV_Y(NM1)=MOM_LV_Y(NM1)+TEMP_LV_B1 
          MOM_LV_Y(NM2)=MOM_LV_Y(NM2)+TEMP_LV_B2 
          MOM_LV_Y(NM3)=MOM_LV_Y(NM3)+TEMP_LV_B3 
+         IF (trace_node.GT.0) THEN
+            IF (NM1.EQ.trace_node.OR.NM2.EQ.trace_node
+     &          .OR.NM3.EQ.trace_node) THEN
+               TRADVX=TRADVX-NCEle*DT*ADVFAC*(U1AvgDU1DXA+V1AvgDU1DYA)
+               TRADVY=TRADVY-NCEle*DT*ADVFAC*(U1AvgDV1DXA+V1AvgDV1DYA)
+               TRPX=TRPX-NCEle*DT*GO2*DBTPDXA
+               TRPY=TRPY-NCEle*DT*GO2*DBTPDYA
+            ENDIF
+         ENDIF
 
       ENDDO
 
@@ -775,6 +791,15 @@ C      DispY=0.D0
       SPNGCOEF_Y = 0.D0
       DO I=1,NP
          NCI=NODECODE(I)
+         IF (I.EQ.trace_node) THEN
+            TRTA=TotalArea(I)
+            IF (TRTA.EQ.0.D0) TRTA=1.D0
+            WRITE(*,'(A,I8,I3,7ES12.4)') ' TRACE mom it,nc,TA,dU adv,',
+     &        IT, NCI, TotalArea(I), TRADVX/TRTA, TRADVY/TRTA
+            WRITE(*,'(A,6ES12.4)') ' TRACE   dU p,jump; u1,v1    ',
+     &        TRPX/TRTA, TRPY/TRTA, 3.D0*DT*G*jumpX(I)/TRTA,
+     &        3.D0*DT*G*jumpY(I)/TRTA, UU1(I), VV1(I)
+         ENDIF
          if (DG_CONT) then
             mom_lv_x(i) = mom_lv_x(i) + 3.d0*dt*g*jumpX(i)
             mom_lv_y(i) = mom_lv_y(i) + 3.d0*dt*g*jumpY(i)
@@ -1200,6 +1225,8 @@ C.....interface nodes.
          DDU    = AUV(1,I)*AUV(2,I)-AUV(3,I)*AUV(4,I)
          UU2(I) = (MOM_LV_X(I)*AUV(2,I)-MOM_LV_Y(I)*AUV(3,I))/DDU
          VV2(I) = (MOM_LV_Y(I)*AUV(1,I)-MOM_LV_X(I)*AUV(4,I))/DDU
+         IF (I.EQ.trace_node) WRITE(*,'(A,2ES12.4)')
+     &      ' TRACE   u2,v2              ', UU2(I), VV2(I)
 
 c        IF(MJU(I).NE.NODELE(I)) THEN !uncomment for essential
 c           UBAR2(I)=0.D0    !no slip and normal flux

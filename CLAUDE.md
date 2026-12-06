@@ -150,6 +150,10 @@ tests/dgcg/run_case.sh bowl                     # serial run + mass/accuracy sum
   ocean-boundary options, and `ADCIRC_DG_OCEANCHECK=1` logs the DG-vs-specified
   boundary mismatch. See the README. Advection at open-boundary nodes is what
   destabilizes the beach case.
+- `ADCIRC_DG_TRACENODE=N` prints per-step momentum terms for one node. It is
+  the quickest way to diagnose a local velocity blow-up.
+- Frictionless wet/dry runs are a stress test: the front-spike and
+  open-boundary instabilities disappear with quadratic friction (`beach_fric`).
 - Linear DG continuity follows `NOLIFA=0`, not `NOLICAT` (the DG-SWEM
   convention). Use `NOLICA=0` to turn off momentum advection.
 - The DG path has no tidal potential or atmospheric pressure in the pressure

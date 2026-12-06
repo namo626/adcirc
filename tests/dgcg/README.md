@@ -8,7 +8,7 @@ goal here.
 
 ```bash
 cmake --build build                      # from the repo root
-python3 tests/dgcg/gen_cases.py          # writes cases/{lake_at_rest,bowl,beach,annulus}
+python3 tests/dgcg/gen_cases.py          # writes cases/{lake_at_rest,bowl,beach,beach_fric,annulus}
 tests/dgcg/run_case.sh lake_at_rest      # runs in tests/dgcg/runs/lake_at_rest
 ADCIRC_DG_JUMPALL=1 tests/dgcg/run_case.sh lake_at_rest    # old jump-term behaviour, see below
 python3 tests/dgcg/analyze.py tests/dgcg/runs/bowl          # re-analyze a run
@@ -28,6 +28,7 @@ from [adcirc-testsuite](https://github.com/adcirc/adcirc-testsuite).
 | `lake_at_rest` | generated (Bunya et al. 2009 §4.1) | well-balancing at wet/dry fronts: closed basin, ζ=0, emerged Gaussian island and dry beach. Exact solution: u=0, ζ=0 | none |
 | `bowl` | generated (Bunya et al. 2009 §4.5, Thacker) | moving shoreline with an analytical solution; convergence in dx | none |
 | `beach` | generated | tide running up a planar 1:2000 beach from an elevation boundary; mass balance with boundary fluxes | none |
+| `beach_fric` | generated | `beach` with quadratic friction, Cd = 0.0025 (the realistic version; `beach` is the frictionless stress test) | quadratic 0.0025 |
 | `shinnecock` | testsuite `adcirc_shinnecock_inlet` | real mesh with tidal flats | hybrid nonlinear (as in the suite) |
 
 Changes to `shinnecock` relative to the suite: `IM=4`, `NTIP=0` and `NTIF=0`
@@ -105,6 +106,13 @@ The following environment variables are read at the first time step
 - `ADCIRC_DG_OBNOADV=1` (**experimental**) drops momentum advection in elements
   that touch an elevation-specified boundary node.
 
+- `ADCIRC_DG_FRONTNOADV=1` (**experimental**, not recommended) drops momentum
+  advection in front elements, i.e. elements with a node that also belongs to
+  a dry element.
+- `ADCIRC_DG_TRACENODE=N` prints to stdout, every step, the advection,
+  pressure and jump contributions to node N's momentum update, its velocity,
+  and the depths and wet flags of its elements (lines starting with `TRACE`).
+
 Always on: if any element's elevation modes become NaN after the positive-depth
 operator, the flux update or the limiter, the run stops and reports the step,
 the element and its state.
@@ -114,6 +122,31 @@ Flag conventions: linear vs. nonlinear DG continuity follows `NOLIFA`.
 DP > 0 everywhere, and the run stops otherwise. `NOLICA=0` turns off momentum
 advection. DG-SWEM keyed the linear switch on `NOLICAT`, which made
 `NOLICA=NOLICAT=0` produce NaNs on meshes with dry land.
+
+## Front velocity spikes (2026-12-06, branch `claude-dgcg-front`)
+
+On the frictionless beach with `ADCIRC_DG_OBNOADV=1`, front nodes on the land
+boundary showed velocity spikes of up to 9.7 m/s (671 steps above 2 m/s).
+Tracing node 476 showed what happens:
+1. In its only wet element (the other is dry), the slope limiter makes the
+   surface exactly flat, so the pressure gradient is zero.
+2. The dry-edge jump is skipped, so the only force left is the central
+   Galerkin advection term with forward Euler.
+3. At a draining node in 1–3 cm of water, that term amplifies itself
+   (like −U²/600) until the node dries.
+
+| run (2 days) | max \|u\| | steps with \|u\| > 2 m/s | notes |
+|---|---|---|---|
+| beach, `OBNOADV=1` | 9.7 | 671 | |
+| beach, `OBNOADV=1` + `FRONTNOADV=1` | 1.3 | 0 | |
+| beach, `FRONTNOADV=1` only | — | — | fails at 11.2 h at the open boundary (x=0) |
+| `beach_fric` (Cd 0.0025), with or without `OBNOADV` | 0.33 | 0 | runs 2 days; no open-boundary failure either |
+
+`FRONTNOADV` roughly doubles the bowl error once the water floods back (L2 at
+τ 3.2e-2 vs 1.7e-2, and fewer wet nodes than exact), because the flooding
+front really carries momentum. Bottom friction, which is applied implicitly,
+removes both the front spikes and the open-boundary instability. Both appear
+only in frictionless runs.
 
 ## Ocean boundary (2026-12-06, branch `claude-dgcg-oceanbc`)
 

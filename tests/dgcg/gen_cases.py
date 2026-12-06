@@ -138,7 +138,8 @@ def write_fort13(path, mesh, title, eta0):
 # fort.15
 # --------------------------------------------------------------------------
 def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
-                 dramp=0.0, nodal_attrs=(), tide=None, tau=0.0, nolifa=2):
+                 dramp=0.0, nodal_attrs=(), tide=None, tau=0.0, nolifa=2,
+                 nolibf=0):
     """tide: None or (amplitude, period_s, n_open_nodes) for one constituent."""
     nwp = len(nodal_attrs)
     L = []
@@ -154,7 +155,7 @@ def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
     add("0", "IHOT")
     add("1", "ICS - Cartesian")
     add("4", "IM - 2DDI with DG continuity")
-    add("0", "NOLIBF - linear friction (TAU below; 0 -> frictionless)")
+    add(str(nolibf), "NOLIBF - 0 linear (TAU below; 0 -> frictionless), 1 quadratic (CF below)")
     add(str(nolifa), "NOLIFA (0 linear, also linearizes DG continuity; 2 wetting/drying)")
     add(str(nolica), "NOLICA")
     add(str(nolica), "NOLICAT")
@@ -175,7 +176,7 @@ def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
     add("0.35 0.30 0.35", "A00 B00 C00")
     add(f"{h0} 0 0 0.01", "H0 NODEDRYMIN NODEWETMIN VELMIN")
     add("0.0 0.0", "SLAM0 SFEA0")
-    add(f"{tau}", "TAU - linear friction coefficient (1/s)")
+    add(f"{tau}", "TAU (NOLIBF=0, 1/s) or CF (NOLIBF=1, drag coefficient)")
     add("0.0", "ESLM - lateral viscosity (off)")
     add("0.0", "CORI")
     add("0", "NTIF")
@@ -257,7 +258,7 @@ def case_bowl(outdir, dx=100.0, h0=1e-3, periods=2.0):
                 period=BOWL_PERIOD)
 
 
-def case_beach(outdir, dx=200.0, h0=0.01, amp=1.0, period=43200.0, rnday=2.0):
+def case_beach(outdir, dx=200.0, h0=0.01, amp=1.0, period=43200.0, rnday=2.0, cf=0.0):
     """14 km x 1.2 km channel. Depth 5 m at the open boundary (x=0), rising
     linearly to 2 m above datum at x=14 km. Tidal elevation at x=0."""
     Lx, Ly = 14000.0, 1200.0
@@ -278,7 +279,8 @@ def case_beach(outdir, dx=200.0, h0=0.01, amp=1.0, period=43200.0, rnday=2.0):
     nsteps = round(rnday * 86400 / dt)
     write_fort15(os.path.join(outdir, "fort.15"), "tidal sloping beach", dt, rnday, h0,
                  nspool=max(1, round(1800 / dt)), nolica=1, nramp=1, dramp=0.25,
-                 tide=(amp, period, len(open_nodes)))
+                 tide=(amp, period, len(open_nodes)),
+                 nolibf=1 if cf > 0 else 0, tau=cf)
     return dict(dt=dt, nsteps=nsteps, ne=len(m.elems), np=len(m.x))
 
 
@@ -338,7 +340,13 @@ def case_annulus(outdir, dx=15240.0, h0=0.01, cycles=6.0):
     return dict(dt=dt, nsteps=round(rnday * 86400 / dt), ne=len(m.elems), np=len(m.x))
 
 
+def case_beach_fric(outdir, dx=200.0, h0=0.01):
+    """The beach case with quadratic bottom friction (Cd = 0.0025)."""
+    return case_beach(outdir, dx=dx, h0=h0, cf=0.0025)
+
+
 CASES = {"lake_at_rest": case_lake_at_rest, "bowl": case_bowl, "beach": case_beach,
+         "beach_fric": case_beach_fric,
          "annulus": case_annulus}
 
 

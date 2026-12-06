@@ -10,7 +10,7 @@ module dg_integration
                  m_inv, phi_edge, phi_area, xfac, yfac, bathed, sfaced, negp, bath, srfac, ncele, nagp, &
                  bath, dbathdx, dbathdy, sfac_elem, nrk, leq, nieds, nleq, prep_DG, &
                  nodal_to_modal, modal_to_nodal, ze_nodal, dg_basis, ocean_p_mode, &
-                 ob_noadv
+                 ob_noadv, trace_node, front_noadv, front_node
    use ADC_CONSTANTS, only: G
 #ifdef CMPI
    use mpi_f08, only: MPI_Send, MPI_INTEGER, MPI_Barrier, MPI_Abort, MPI_Finalize, &
@@ -117,6 +117,10 @@ contains
                   stop
                end select
             end if
+            call get_environment_variable('ADCIRC_DG_TRACENODE', v, status=st)
+            if (st == 0) read (v, *) trace_node
+            call get_environment_variable('ADCIRC_DG_FRONTNOADV', v, status=st)
+            front_noadv = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_OBNOADV', v, status=st)
             ob_noadv = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_OCEANCHECK', v, status=st)
@@ -307,6 +311,16 @@ contains
       if (ocean_p_mode == 2 .or. ocean_check_on) call ocean_pressure_jump(IT, real(IT, 8)*DTDP)
 
       call momentum_area(IT, real(IT, 8)*DTDP)
+      if (trace_node > 0) then
+         do j = 1, MNE
+            do k = 1, 3
+               if (NM(j, k) /= trace_node) cycle
+               write (*, '(a,i8,i7,i2,a,es11.3,a,3es11.3)') ' TRACE dg it,el,noff', it, j, noff(j), &
+                  '  H(node)', ze_nodal(k, j, 2) + DP(trace_node), '  H(vertices)', &
+                  (ze_nodal(i, j, 2) + DP(NM(j, i)), i = 1, 3)
+            end do
+         end do
+      end if
 
    end subroutine DG_HYDRO_TIMESTEP
 
@@ -460,6 +474,8 @@ contains
 
       TotalArea(1:mnp) = wet_area
       MJU(1:mnp) = max(n_wet, 1)
+      if (.not. allocated(front_node)) allocate (front_node(mnp))
+      front_node = (n_wet > 0 .and. n_wet < n_all)
 #ifdef CMPI
       call updateR(TotalArea, dumy1, dumy2, 1)
 #endif
