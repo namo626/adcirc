@@ -8,14 +8,14 @@ goal here.
 
 ```bash
 cmake --build build                      # from the repo root
-python3 tests/dgcg/gen_cases.py          # writes cases/{lake_at_rest,bowl,beach}
+python3 tests/dgcg/gen_cases.py          # writes cases/{lake_at_rest,bowl,beach,annulus}
 tests/dgcg/run_case.sh lake_at_rest      # runs in tests/dgcg/runs/lake_at_rest
 ADCIRC_DG_JUMPALL=1 tests/dgcg/run_case.sh lake_at_rest    # old jump-term behaviour, see below
 python3 tests/dgcg/analyze.py tests/dgcg/runs/bowl          # re-analyze a run
 ```
 
 `gen_cases.py CASE --dx DX` writes a different resolution to `cases/CASE_dxDX`
-(used for the bowl convergence runs). Generated cases and `runs/` are
+(used for the bowl and annulus convergence runs). Generated cases and `runs/` are
 git-ignored. `quarterannular` and `shinnecock` are committed because they come
 from [adcirc-testsuite](https://github.com/adcirc/adcirc-testsuite).
 
@@ -23,7 +23,8 @@ from [adcirc-testsuite](https://github.com/adcirc/adcirc-testsuite).
 
 | Case | Source | Tests | Friction |
 |---|---|---|---|
-| `quarterannular` | testsuite `adcirc_quarterannular-2d`, `IM` 0→4 | fully wet baseline, tidal elevation boundary | linear 0.0025 (as in the suite) |
+| `quarterannular` | testsuite `adcirc_quarterannular-2d`, `IM` 0→4 | fully wet nonlinear baseline, tidal elevation boundary | quadratic, Cd 0.0025 (`NOLIBF=1`, as in the suite) |
+| `annulus` | generated (Lynch & Gray quarter annulus, same geometry as the suite) | accuracy of a tidal elevation boundary against the exact linear solution; convergence in dx (`--dx 15240` = suite mesh) | linear, τ = 1e-4 s⁻¹ |
 | `lake_at_rest` | generated (Bunya et al. 2009 §4.1) | well-balancing at wet/dry fronts: closed basin, ζ=0, emerged Gaussian island and dry beach. Exact solution: u=0, ζ=0 | none |
 | `bowl` | generated (Bunya et al. 2009 §4.5, Thacker) | moving shoreline with an analytical solution; convergence in dx | none |
 | `beach` | generated | tide running up a planar 1:2000 beach from an elevation boundary; mass balance with boundary fluxes | none |
@@ -89,8 +90,60 @@ The following environment variables are read at the first time step
   wetArea(node) nodecode(node) n_wet_elem n_elem`. `n_mismatch` counts the
   nodes whose wet area changed during the step's DG update. `max|u|` is taken
   from the previous momentum solve.
+- `ADCIRC_DG_OCEANP=exact|dg|bjump` (**experimental**) sets how the momentum
+  pressure gradient treats elevation-specified boundary nodes (`ocean_p_mode`
+  in `dg.F90`):
+  - `exact` (default, the original): the element gradient uses the specified
+    elevation at boundary vertices.
+  - `dg`: DG vertex values with no boundary term. This is inconsistent; see
+    the annulus results below.
+  - `bjump`: DG vertex values plus a boundary jump −g⟨ζ_h − ζ_bc, w·n⟩ on
+    ocean edges, i.e. eq. (4) with ζ_bc as the exterior trace.
+- `ADCIRC_DG_OCEANCHECK=1` writes `dg_ocean_check.txt` (serial). Each row gives
+  the max and rms of |ζ_DG − ζ_bc| over ocean-edge vertices of wet elements at
+  t^{n+1}, and where the max is.
+- `ADCIRC_DG_OBNOADV=1` (**experimental**) drops momentum advection in elements
+  that touch an elevation-specified boundary node.
 
-## Status (2026-12-06, branch `claude-dgcg-shoreline`)
+Always on: if any element's elevation modes become NaN after the positive-depth
+operator, the flux update or the limiter, the run stops and reports the step,
+the element and its state.
+
+Flag conventions: linear vs. nonlinear DG continuity follows `NOLIFA`.
+`NOLIFA=0` uses the still-water depth in the flux and wave speed; this needs
+DP > 0 everywhere, and the run stops otherwise. `NOLICA=0` turns off momentum
+advection. DG-SWEM keyed the linear switch on `NOLICAT`, which made
+`NOLICA=NOLICAT=0` produce NaNs on meshes with dry land.
+
+## Ocean boundary (2026-12-06, branch `claude-dgcg-oceanbc`)
+
+Quarter annulus (`annulus`, 1 cm M2, linear) against the exact solution. M2
+amplitude errors are fitted over the last cycle: ζ relative to the forcing
+amplitude, u_r relative to max |U|. Each step halves dx (15240 → 1905 m):
+
+| `ADCIRC_DG_OCEANP` | ζ rms (interior nodes) | u_r rms | u_r max |
+|---|---|---|---|
+| `exact` (default) | 4.3e-2, 1.2e-2, 2.7e-3, 6.5e-4 (order ≈ 2) | 4.2e-2, 1.6e-2, 5.6e-3, 2.1e-3 (≈ 1.4) | 1.2e-1 → 1.6e-2 |
+| `dg` | 0.89 → 0.83, **does not converge** | 0.49 → 0.48 | 0.69 |
+| `bjump` | 5.0e-2, 1.8e-2, 6.6e-3, 2.6e-3 (≈ 1.4) | 3.0e-2, 1.1e-2, 3.7e-3, 1.4e-3 (≈ 1.5) | 8.4e-2 → 4.7e-3 |
+
+Without a boundary term (`dg`), the momentum equation sees no boundary
+pressure at all. This matches the long-standing observation that DG
+elevations alone give wrong momentum gradients at ocean boundaries. `bjump` is
+the consistent weak imposition: it gives the best velocities and the smallest
+|ζ_DG − ζ_bc|, but its elevation converges at a lower order than `exact`.
+
+The beach's 11 h failure comes from momentum advection at the open boundary,
+not from the boundary pressure:
+
+| beach, 2 days | `exact` | `bjump` |
+|---|---|---|
+| default | fails at 11.0 h (node 72, x=0, 2 elements; large along-boundary velocity) | fails at 11.5 h |
+| default, dt/2 | fails at 11.0 h | |
+| `NOLICA=0` (no advection) | finishes; max \|u\| 1.5 m/s | finishes; 1.6 m/s |
+| `ADCIRC_DG_OBNOADV=1` | finishes; max \|u\| 9.7 m/s (brief spike at a 1-of-2-wet land-boundary front node, ~33 h) | finishes; 17.9 m/s (same kind of spike) |
+
+## Shoreline fixes (2026-12-06, branch `claude-dgcg-shoreline`)
 
 Two changes on this branch. First, the lumped momentum areas `TotalArea` and `MJU` are recomputed every step
 from `NOFF` (`momentum_area` in `dg_integration.F90`). Before this, `DG_CONT`

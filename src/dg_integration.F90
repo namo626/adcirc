@@ -9,7 +9,8 @@ module dg_integration
                  v_modal, niedn, phi_corner, efa_dg, emo_dg, nfeds, pa, dofh, needs, edgeq, xegp, wegp, &
                  m_inv, phi_edge, phi_area, xfac, yfac, bathed, sfaced, negp, bath, srfac, ncele, nagp, &
                  bath, dbathdx, dbathdy, sfac_elem, nrk, leq, nieds, nleq, prep_DG, &
-                 nodal_to_modal, modal_to_nodal, ze_nodal, dg_basis
+                 nodal_to_modal, modal_to_nodal, ze_nodal, dg_basis, ocean_p_mode, &
+                 ob_noadv
    use ADC_CONSTANTS, only: G
 #ifdef CMPI
    use mpi_f08, only: MPI_Send, MPI_INTEGER, MPI_Barrier, MPI_Abort, MPI_Finalize, &
@@ -45,6 +46,12 @@ module dg_integration
    ! ADCIRC_DG_AREACHECK=1 logs how much they changed to dg_area_check.txt (serial).
    logical :: area_check_on = .false.
    integer :: area_unit
+
+   ! Ocean-boundary pressure (EXPERIMENT, see ocean_p_mode in dg.F90).
+   ! ADCIRC_DG_OCEANP=exact|dg|bjump; ADCIRC_DG_OCEANCHECK=1 logs the mismatch
+   ! between DG vertex elevations and the specified elevation to dg_ocean_check.txt.
+   logical :: ocean_check_on = .false.
+   integer :: ocean_unit
 
    public :: DG_HYDRO_TIMESTEP
 contains
@@ -96,6 +103,33 @@ contains
 #ifdef CMPI
             area_check_on = .false.
 #endif
+            call get_environment_variable('ADCIRC_DG_OCEANP', v, status=st)
+            if (st == 0) then
+               select case (trim(v))
+               case ('exact')
+                  ocean_p_mode = 0
+               case ('dg')
+                  ocean_p_mode = 1
+               case ('bjump')
+                  ocean_p_mode = 2
+               case default
+                  write (*, *) 'ERROR: ADCIRC_DG_OCEANP must be exact, dg or bjump, got ', trim(v)
+                  stop
+               end select
+            end if
+            call get_environment_variable('ADCIRC_DG_OBNOADV', v, status=st)
+            ob_noadv = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_OCEANCHECK', v, status=st)
+            ocean_check_on = (st == 0 .and. trim(v) == '1')
+#ifdef CMPI
+            ocean_check_on = .false.
+#endif
+            if (ocean_check_on) then
+               open (newunit=ocean_unit, file='dg_ocean_check.txt', status='replace', action='write')
+               write (ocean_unit, '(a,i2)') '# ocean_p_mode ', ocean_p_mode
+               write (ocean_unit, '(a)') '# it time(s) max|zeta_dg-zeta_bc| rms|zeta_dg-zeta_bc| '// &
+                  'node_of_max zeta_dg(node) zeta_bc(node)  (over ocean-edge vertices of wet elements, t^{n+1})'
+            end if
             if (area_check_on) then
                open (newunit=area_unit, file='dg_area_check.txt', status='replace', action='write')
                write (area_unit, '(a)') '# it time(s) n_undivided n_mismatch max|u| node_maxu '// &
@@ -135,6 +169,7 @@ contains
       do IRK = 1, NRK
 
          call positive_depth(it, irk)
+         call nan_check(it, irk, irk, 'positive_depth')
 #ifndef NDEBUG
       call check_bathy(IT, irk)
       call check_element_depth(IT, irk)
@@ -228,8 +263,10 @@ contains
 #ifdef CMPI
          call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
 #endif
+         call nan_check(it, irk, irk + 1, 'flux update')
 
          call slopelimiter(IRK)
+         call nan_check(it, irk, irk + 1, 'slope limiter')
 
 #ifdef CMPI
          call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
@@ -267,10 +304,100 @@ contains
 
       call modal_to_nodal(ze(:,:,1), ze_nodal(:,:,2))
       call computeOceanPressure(timeh, .false.)
+      if (ocean_p_mode == 2 .or. ocean_check_on) call ocean_pressure_jump(IT, real(IT, 8)*DTDP)
 
       call momentum_area(IT, real(IT, 8)*DTDP)
 
    end subroutine DG_HYDRO_TIMESTEP
+
+   subroutine nan_check(it, irk, stage, where)
+      !! Abort with the state of the first element whose elevation modes in
+      !! ZE(:,:,stage) are NaN, naming the step that produced them.
+      use mesh, only: DP
+      implicit none
+      integer, intent(in) :: it, irk, stage
+      character(*), intent(in) :: where
+      integer :: j, k, n
+      do j = 1, MNE
+         if (.not. any(isnan(ZE(1:DOFH, j, stage)))) cycle
+         write (*, '(a,i8,a,i2,3a,i8)') ' ERROR: NaN elevation at step', it, ' stage', irk, &
+            ' after ', where, ', element', j
+         write (*, '(a,i2,a,3es13.5)') '  wdflg', wdflg(j), '  ZE(:,stage)', ZE(1:3, j, stage)
+         write (*, '(a,3es13.5)') '  ZE(:,irk) at stage start', ZE(1:3, j, irk)
+         do k = 1, 3
+            n = NM(j, k)
+            write (*, '(a,i8,a,es12.4,a,2es12.4,a,es12.4)') '  node', n, '  dp', DP(n), &
+               '  u,v', uu1(n), vv1(n), '  ze_nodal(old)', ze_nodal(k, j, 1)
+         end do
+#ifdef CMPI
+         call MPI_ABORT(MPI_COMM_WORLD, MYPROC)
+#else
+         stop
+#endif
+      end do
+   end subroutine nan_check
+
+   subroutine ocean_pressure_jump(it, t)
+      !! For ocean_p_mode == 2, add the boundary analogue of the eq. (4) jump term
+      !! on elevation-specified edges, with zeta_bc as the exterior trace:
+      !!   jumpX/Y(node) += n * int_e phi_node (zeta_h - zeta_bc) ds.
+      !! Both traces are linear along the edge, so with vertex differences d1, d2
+      !! the integrals are L*(2 d1 + d2)/6 and L*(d1 + 2 d2)/6 (what the 3-point
+      !! Gauss rule in jump_EDGE_HYDRO gives). Must run after computeOceanPressure
+      !! (ETA2 at ocean nodes = specified elevation at t^{n+1}) and after
+      !! ze_nodal(:,:,2) is updated. Optionally logs the vertex mismatch.
+      use global, only: ETA2
+      use DG, only: jumpX, jumpY
+      implicit none
+      integer, intent(in) :: it
+      real(8), intent(in) :: t
+      integer :: L, GED, el, n1, n2, k1, k2, imax, nsamp
+      real(8) :: d1, d2, nx, ny, elen, dmax, ssq, zdg_max, zbc_max
+
+      dmax = -1.d0
+      ssq = 0.d0
+      nsamp = 0
+      imax = 0
+      zdg_max = 0.d0
+      zbc_max = 0.d0
+      do L = 1, NEEDS
+         GED = NEEDN(L)
+         el = NEDEL(1, GED)
+         if (WDFLG(el) /= 1) cycle
+         n1 = NEDNO(1, GED)
+         n2 = NEDNO(2, GED)
+         k1 = findloc(NM(el, :), n1, dim=1)
+         k2 = findloc(NM(el, :), n2, dim=1)
+         d1 = ze_nodal(k1, el, 2) - ETA2(n1)
+         d2 = ze_nodal(k2, el, 2) - ETA2(n2)
+         if (ocean_p_mode == 2) then
+            nx = COSNX(GED)
+            ny = SINNX(GED)
+            elen = XLEN(GED)
+            jumpX(n1) = jumpX(n1) + nx*elen*(2.d0*d1 + d2)/6.d0
+            jumpX(n2) = jumpX(n2) + nx*elen*(d1 + 2.d0*d2)/6.d0
+            jumpY(n1) = jumpY(n1) + ny*elen*(2.d0*d1 + d2)/6.d0
+            jumpY(n2) = jumpY(n2) + ny*elen*(d1 + 2.d0*d2)/6.d0
+         end if
+         if (ocean_check_on) then
+            ssq = ssq + d1*d1 + d2*d2
+            nsamp = nsamp + 2
+            if (abs(d1) > dmax) then
+               dmax = abs(d1); imax = n1
+               zdg_max = ze_nodal(k1, el, 2); zbc_max = ETA2(n1)
+            end if
+            if (abs(d2) > dmax) then
+               dmax = abs(d2); imax = n2
+               zdg_max = ze_nodal(k2, el, 2); zbc_max = ETA2(n2)
+            end if
+         end if
+      end do
+      if (ocean_check_on .and. nsamp > 0) then
+         write (ocean_unit, '(i8,1x,es14.6,2(1x,es12.4),1x,i7,2(1x,es13.5))') &
+            it, t, dmax, sqrt(ssq/nsamp), imax, zdg_max, zbc_max
+         if (mod(it, 100) == 0) flush (ocean_unit)
+      end if
+   end subroutine ocean_pressure_jump
 
    subroutine momentum_area(it, t)
       !! Set TotalArea and MJU (used to normalize the lumped CG momentum load

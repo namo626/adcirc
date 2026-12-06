@@ -167,7 +167,8 @@ C                            r.l.  06/22/2005                                  *
 C*******************************************************************************
 
       SUBROUTINE Mom_Eqs_New_NC(it)
-      use DG, only : ze, modal_to_nodal, ze_nodal, jumpX, jumpY
+      use DG, only : ze, modal_to_nodal, ze_nodal, jumpX, jumpY,
+     &               ocean_p_mode, ob_noadv
       USE GLOBAL, ONLY : UU2, VV2, QX2, QY2, ALPHAL, CBaroclinic, C3D, IDEN,
      &  CME_AreaInt_Corr, CME_AreaInt_Orig, CME_LS_IBPQ, CME_LS_IBPSQ,
      &  CME_LS_IBPSV, CSmag_Eh, Smag_Comp_Flag, CTIP, DT, CME_LS_IBPV,
@@ -223,6 +224,7 @@ C... SB
       INTEGER NBDI
       INTEGER NNFirst
 
+      REAL(8) ADVFAC
       REAL(8) BTP1N1, BTP1N2, BTP1N3, BTP2N1, BTP2N2, BTP2N3
       REAL(8) DBTPDXA, DBTPDYA, DBTPDX1A, DBTPDY1A, DBTPDX2A, DBTPDY2A
       REAL(8) DBCPDX1A, DBCPDY1A, DBCPDX2A, DBCPDY2A
@@ -408,6 +410,7 @@ C...  Compute element averaged quantities
             BTP1N3=ze_nodal(3,IE,1)
             BTP2N3=ze_nodal(3,IE,2)
 
+            if (ocean_p_mode == 0) then
             if (any(nbd == nm1)) then
                btp1n1 = eta1(nm1)
                btp2n1 = eta2(nm1)
@@ -419,6 +422,7 @@ C...  Compute element averaged quantities
             if (any(nbd == nm3)) then
                btp1n3 = eta1(nm3)
                btp2n3 = eta2(nm3)
+            endif
             endif
 
             H1N1=ze_nodal(1,IE,1) + dp(nm1)
@@ -627,13 +631,20 @@ C...  Compute the lateral viscous terms for the element (symmetric velocity form
             LSYYN3=EVMH1N3*DV1DY
          ENDIF
 
+C...  EXPERIMENT (ADCIRC_DG_OBNOADV=1): no advection in elements touching
+C...  an elevation-specified boundary node
+         ADVFAC = IFNLCT
+         IF (DG_CONT.AND.ob_noadv) THEN
+            IF (ANY(NBD == NM1).OR.ANY(NBD == NM2).OR.ANY(NBD == NM3))
+     &         ADVFAC = 0.D0
+         ENDIF
 C
 C...  LOAD NON-LUMPED ELEMENTAL COMPONENTS FOR X-MOMENTUM EQUATION INTO
 C...  TEMP_LV_A VECTOR FOR NODE NM1
 
          TEMP_LV_A1=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDU1DXA+V1AvgDU1DYA)
+     &             -ADVFAC*(U1AvgDU1DXA+V1AvgDU1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDXA - DBCPDX1A
 C...  LATERAL VISCOUS TERMS
@@ -648,7 +659,7 @@ C...  TEMP_LV_A VECTOR FOR NODE NM2
 C...
          TEMP_LV_A2=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDU1DXA+V1AvgDU1DYA)
+     &             -ADVFAC*(U1AvgDU1DXA+V1AvgDU1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDXA - DBCPDX2A
 C...  LATERAL VISCOUS TERMS
@@ -663,7 +674,7 @@ C...  TEMP_LV_A VECTOR FOR NODE NM3
 C...
          TEMP_LV_A3=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDU1DXA+V1AvgDU1DYA)
+     &             -ADVFAC*(U1AvgDU1DXA+V1AvgDU1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDXA - DBCPDX3A
 C...  LATERAL VISCOUS TERMS
@@ -677,7 +688,7 @@ C...  TEMP_LV_B VECTOR FOR NODE NM1
 
          TEMP_LV_B1=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDV1DXA+V1AvgDV1DYA)
+     &             -ADVFAC*(U1AvgDV1DXA+V1AvgDV1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDYA - DBCPDY1A
 C...  LATERAL VISCOUS TERMS
@@ -692,7 +703,7 @@ C...  TEMP_LV_B VECTOR FOR NODE NM2
 
          TEMP_LV_B2=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDV1DXA+V1AvgDV1DYA)
+     &             -ADVFAC*(U1AvgDV1DXA+V1AvgDV1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDYA - DBCPDY2A
 C...  LATERAL VISCOUS TERMS
@@ -706,7 +717,7 @@ C...  TEMP_LV_B VECTOR FOR NODE NM3
 
          TEMP_LV_B3=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDV1DXA+V1AvgDV1DYA)
+     &             -ADVFAC*(U1AvgDV1DXA+V1AvgDV1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDYA - DBCPDY3A
 C...  LATERAL VISCOUS TERMS

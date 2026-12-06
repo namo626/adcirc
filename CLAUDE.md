@@ -146,5 +146,11 @@ tests/dgcg/run_case.sh bowl                     # serial run + mass/accuracy sum
 - The explicit DG step needs a Courant number of about 1/3 or less on the
   smallest element. Time steps from ADCIRC/GWCE fort.15 files are usually far
   too large.
+- `ADCIRC_DG_OCEANP=exact|dg|bjump` and `ADCIRC_DG_OBNOADV=1` are experimental
+  ocean-boundary options, and `ADCIRC_DG_OCEANCHECK=1` logs the DG-vs-specified
+  boundary mismatch. See the README. Advection at open-boundary nodes is what
+  destabilizes the beach case.
+- Linear DG continuity follows `NOLIFA=0`, not `NOLICAT` (the DG-SWEM
+  convention). Use `NOLICA=0` to turn off momentum advection.
 - The DG path has no tidal potential or atmospheric pressure in the pressure
   gradient, so use `NTIP=0` and `NWS=0`. Boundary type 52 is also unsupported.

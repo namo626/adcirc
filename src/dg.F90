@@ -18,6 +18,18 @@ MODULE DG
    public :: psi2, psi3, psi1, etiminc_dg
    public :: edgeq, nfeds, qtratio
    public :: nfedn, fluxtype, jumpX, jumpY
+   public :: ocean_p_mode, ob_noadv
+
+   ! EXPERIMENT (ADCIRC_DG_OCEANP): how the momentum pressure gradient treats
+   ! elevation-specified (ocean) boundary nodes.
+   !   0 'exact': element gradient uses the specified elevation at boundary vertices (original)
+   !   1 'dg':    element gradient uses the DG vertex values; no boundary term
+   !   2 'bjump': DG vertex values plus a boundary jump term -g <zeta_h - zeta_bc, w.n>
+   !              on ocean edges, the boundary analogue of eq. (4)
+   integer :: ocean_p_mode = 0
+   ! EXPERIMENT (ADCIRC_DG_OBNOADV=1): drop momentum advection in elements that
+   ! touch an elevation-specified boundary node.
+   logical :: ob_noadv = .false.
 
    protected :: nedel, neled
    protected :: g2root, slopeflag
@@ -453,6 +465,7 @@ CONTAINS
     !! continuity equation
 
       use adc_constants, only: G, rad2deg
+      use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
       use sizes, only: myproc, mnffr
       USE GLOBAL, only: ftiminc, eta2, efa, emo, noff, h2, &
                         qnin1, qnam, qnph, qnin2, qtime1, h0, ifwind, nbfr, nffr, &
@@ -514,7 +527,11 @@ CONTAINS
       G2ROOT = SQRT(G/2.d0)
 
       !.....Set nonlinear flags
-      if (nolicat == 0) then
+      ! Linear vs. nonlinear DG continuity follows NOLIFA, the ADCIRC finite-amplitude
+      ! flag: NOLIFA=0 uses the still-water depth HB in the flux and wave speed
+      ! (linear), NOLIFA>=1 uses HB+ZE. (DG-SWEM keyed this on NOLICAT, which in
+      ! ADCIRC only refers to a GWCE time-derivative advective term.)
+      if (nolifa == 0) then
          NLEQ = 0
          LEQ = 1
       else
@@ -523,6 +540,14 @@ CONTAINS
       end if
       NLEQG = NLEQ*G
       FG_L = LEQ*G
+
+      ! The linear LLF wave speed sqrt(g*HB) is NaN wherever HB <= 0.
+      if (nolifa == 0 .and. minval(DP) <= 0.d0) then
+         call terminate(exit_code=ADCIRC_EXIT_FAILURE, message= &
+            'NOLIFA=0 makes the DG continuity equation linear (depth = still-water '// &
+            'depth), which needs DP > 0 everywhere, but this mesh has DP <= 0. '// &
+            'Use NOLIFA=2 for wetting and drying.')
+      end if
 
       IFWIND = 1
       IF (IM == 1) IFWIND = 0

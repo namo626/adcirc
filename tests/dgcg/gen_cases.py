@@ -20,6 +20,7 @@ beach          Tidal flow on a planar sloping beach driven by an elevation
                mass balance with boundary fluxes.
 """
 import argparse
+import cmath
 import math
 import os
 import random
@@ -137,7 +138,7 @@ def write_fort13(path, mesh, title, eta0):
 # fort.15
 # --------------------------------------------------------------------------
 def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
-                 dramp=0.0, nodal_attrs=(), tide=None):
+                 dramp=0.0, nodal_attrs=(), tide=None, tau=0.0, nolifa=2):
     """tide: None or (amplitude, period_s, n_open_nodes) for one constituent."""
     nwp = len(nodal_attrs)
     L = []
@@ -153,8 +154,8 @@ def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
     add("0", "IHOT")
     add("1", "ICS - Cartesian")
     add("4", "IM - 2DDI with DG continuity")
-    add("0", "NOLIBF - linear friction (TAU=0 below -> frictionless)")
-    add("2", "NOLIFA - finite amplitude + wetting/drying")
+    add("0", "NOLIBF - linear friction (TAU below; 0 -> frictionless)")
+    add(str(nolifa), "NOLIFA (0 linear, also linearizes DG continuity; 2 wetting/drying)")
     add(str(nolica), "NOLICA")
     add(str(nolica), "NOLICAT")
     add(str(nwp), "NWP")
@@ -174,7 +175,7 @@ def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
     add("0.35 0.30 0.35", "A00 B00 C00")
     add(f"{h0} 0 0 0.01", "H0 NODEDRYMIN NODEWETMIN VELMIN")
     add("0.0 0.0", "SLAM0 SFEA0")
-    add("0.0", "TAU - linear friction coefficient (off)")
+    add(f"{tau}", "TAU - linear friction coefficient (1/s)")
     add("0.0", "ESLM - lateral viscosity (off)")
     add("0.0", "CORI")
     add("0", "NTIF")
@@ -281,7 +282,64 @@ def case_beach(outdir, dx=200.0, h0=0.01, amp=1.0, period=43200.0, rnday=2.0):
     return dict(dt=dt, nsteps=nsteps, ne=len(m.elems), np=len(m.x))
 
 
-CASES = {"lake_at_rest": case_lake_at_rest, "bowl": case_bowl, "beach": case_beach}
+# Lynch & Gray quarter annulus: depth h = ANN_H0 r^2 between ANN_R1 and ANN_R2,
+# M2 elevation at r = ANN_R2, no flow through the other boundaries, linear friction.
+ANN_R1, ANN_R2 = 60960.0, 152400.0
+ANN_H0 = 3.048 / ANN_R1**2          # 1/m
+ANN_PERIOD = 44712.0                 # s (M2, as in the testsuite case)
+ANN_TAU = 1.0e-4                     # 1/s
+ANN_AMP = 0.01                       # m; small, so the linear solution applies
+
+
+def annulus_exact(r, amp=ANN_AMP, tau=ANN_TAU):
+    """Complex amplitudes (Z, U) at radius r of zeta = Re(Z e^{i w t}) and the
+    radial velocity u_r = Re(U e^{i w t}) for the linearized equations
+    i w Z + (1/r) d(r h U)/dr = 0,  (i w + tau) U = -g dZ/dr,
+    with Z(R2) = amp and dZ/dr(R1) = 0. Z = A1 r^s1 + A2 r^s2, s^2 + 2 s - kappa = 0."""
+    w = 2.0 * math.pi / ANN_PERIOD
+    kappa = 1j * w * (1j * w + tau) / (G * ANN_H0)
+    sq = cmath.sqrt(1.0 + kappa)
+    s1, s2 = -1.0 + sq, -1.0 - sq
+    a11, a12 = ANN_R2**s1, ANN_R2**s2
+    a21, a22 = s1 * ANN_R1 ** (s1 - 1), s2 * ANN_R1 ** (s2 - 1)
+    det = a11 * a22 - a12 * a21
+    A1, A2 = amp * a22 / det, -amp * a21 / det
+    Z = A1 * r**s1 + A2 * r**s2
+    dZ = A1 * s1 * r ** (s1 - 1) + A2 * s2 * r ** (s2 - 1)
+    U = -G * dZ / (1j * w + tau)
+    return Z, U
+
+
+def case_annulus(outdir, dx=15240.0, h0=0.01, cycles=6.0):
+    """Lynch & Gray quarter annulus with linear friction. dx is the radial
+    spacing; dx=15240 gives the testsuite resolution (6 radial x 8 angular cells)."""
+    nr = round((ANN_R2 - ANN_R1) / dx)
+    nth = round(8 * 15240.0 / dx)
+    m = Mesh(ANN_R1, ANN_R2, 0.0, math.pi / 2, nr, nth)
+    for k, (r, th) in enumerate(zip(m.x, m.y)):
+        m.x[k], m.y[k] = r * math.cos(th), r * math.sin(th)
+
+    def depth(x, y):
+        return ANN_H0 * (x * x + y * y)
+
+    # Open boundary: outer arc, CCW. Land: CCW from the open boundary's last node.
+    open_nodes = [m.nid(nr, j) for j in range(nth + 1)]
+    land = [m.nid(i, nth) for i in range(nr, -1, -1)]
+    land += [m.nid(0, j) for j in range(nth - 1, -1, -1)]
+    land += [m.nid(i, 0) for i in range(1, nr + 1)]
+    m.write_fort14(os.path.join(outdir, "fort.14"), f"quarter_annulus dx={dx:g}", depth,
+                   open_bnd=[open_nodes], land_bnd=[(0, land)])
+    steps_per_cycle = 256 * round(15240.0 / dx)
+    dt = ANN_PERIOD / steps_per_cycle
+    rnday = cycles * ANN_PERIOD / 86400.0
+    write_fort15(os.path.join(outdir, "fort.15"), "quarter annulus (linear)", dt, rnday, h0,
+                 nspool=steps_per_cycle // 32, nolica=0, nramp=1, dramp=1.0,
+                 tide=(ANN_AMP, ANN_PERIOD, len(open_nodes)), tau=ANN_TAU, nolifa=0)
+    return dict(dt=dt, nsteps=round(rnday * 86400 / dt), ne=len(m.elems), np=len(m.x))
+
+
+CASES = {"lake_at_rest": case_lake_at_rest, "bowl": case_bowl, "beach": case_beach,
+         "annulus": case_annulus}
 
 
 def main():

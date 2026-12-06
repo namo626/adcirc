@@ -11,6 +11,7 @@ it also reports case-specific accuracy:
 The case is guessed from the fort.14 title if --case is omitted.
 """
 import argparse
+import cmath
 import math
 import os
 import sys
@@ -110,6 +111,51 @@ def analyze_bowl(run, x, y, dp, h0):
         print(f"  {t / tau:6.3f} {l2:10.3e} {emax:10.3e} {n:6d} {nex:11d}")
 
 
+def last_cycle_harmonic(path, ncol, period):
+    """Complex M2 amplitude per node and column from the last full period of
+    an ASCII fort.63/64 (uniformly spaced records covering the period)."""
+    recs = list(read_ascii_global(path, ncol))
+    t_end = recs[-1][0]
+    last = [r for r in recs if r[0] > t_end - period + 1e-6]
+    w = 2.0 * math.pi / period
+    n = len(last)
+    npn = len(last[0][2])
+    amp = [[0j] * ncol for _ in range(npn)]
+    for t, _, vals in last:
+        e = cmath.exp(-1j * w * t) * 2.0 / n
+        for i, v in enumerate(vals):
+            for c in range(ncol):
+                amp[i][c] += v[c] * e
+    return amp, n
+
+
+def analyze_annulus(run, x, y, dp, h0):
+    """M2 amplitude/phase errors against the linear Lynch & Gray solution."""
+    T = gen_cases.ANN_PERIOD
+    A = gen_cases.ANN_AMP
+    Zh, nz = last_cycle_harmonic(os.path.join(run, "fort.63"), 1, T)
+    Uh, nu = last_cycle_harmonic(os.path.join(run, "fort.64"), 2, T)
+    open_r = gen_cases.ANN_R2 * (1 - 1e-9)
+    ez, eu, et = [], [], []
+    umax = 0.0
+    for i, (xi, yi) in enumerate(zip(x, y)):
+        r = math.hypot(xi, yi)
+        c, s = xi / r, yi / r
+        Zx, Ux = gen_cases.annulus_exact(r)
+        umax = max(umax, abs(Ux))
+        ur = Uh[i][0] * c + Uh[i][1] * s
+        ut = -Uh[i][0] * s + Uh[i][1] * c
+        if r < open_r:          # boundary-node elevations are overwritten with exact values
+            ez.append(abs(Zh[i][0] - Zx) / A)
+        eu.append(abs(ur - Ux))
+        et.append(abs(ut))
+    rms = lambda v: math.sqrt(sum(e * e for e in v) / len(v))
+    print(f"  M2 fit over last cycle ({nz} samples); errors relative to amp={A} m and max|U|={umax:.3e} m/s")
+    print(f"  zeta (interior nodes)  rms {rms(ez):.3e}  max {max(ez):.3e}")
+    print(f"  u_r                    rms {rms(eu) / umax:.3e}  max {max(eu) / umax:.3e}")
+    print(f"  u_theta (exact 0)      rms {rms(et) / umax:.3e}  max {max(et) / umax:.3e}")
+
+
 def h0_from_fort15(run):
     for line in open(os.path.join(run, "fort.15")):
         if "H0" in line.split("!")[-1]:
@@ -123,7 +169,8 @@ def main():
     ap.add_argument("--case")
     a = ap.parse_args()
     title, x, y, dp = read_fort14(os.path.join(a.run, "fort.14"))
-    case = a.case or next((c for c in ("lake_at_rest", "parabolic_bowl", "sloping_beach")
+    case = a.case or next((c for c in ("lake_at_rest", "parabolic_bowl", "sloping_beach",
+                                       "quarter_annulus")
                            if title.startswith(c)), None)
     print(f"{a.run}: {title}")
     print(f"  finished normally      {finished(a.run)}")
@@ -133,6 +180,8 @@ def main():
         analyze_lake(a.run, x, y, dp, h0)
     elif case in ("bowl", "parabolic_bowl"):
         analyze_bowl(a.run, x, y, dp, h0)
+    elif case in ("annulus", "quarter_annulus"):
+        analyze_annulus(a.run, x, y, dp, h0)
 
 
 if __name__ == "__main__":
