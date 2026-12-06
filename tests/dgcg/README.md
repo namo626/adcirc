@@ -35,6 +35,33 @@ hot-start output off, and `DT` 3.0→0.5 s. The smallest inlet element has
 h/c ≈ 2.3 s, so the suite's 3 s step is far above the explicit P1 DG limit;
 it blows up within 200 s.
 
+## Web monitor
+
+`monitor.py` serves a read-only page for watching runs from any machine on
+the LAN. It needs numpy and matplotlib (the `~/venvs/adcirc` venv):
+
+```bash
+~/venvs/adcirc/bin/python tests/dgcg/monitor.py      # prints the local and LAN URLs
+# options: --runs DIR [DIR ...] (default tests/dgcg/runs)  --port 8000  --host 0.0.0.0
+```
+
+It lists every directory with a `fort.14` up to two levels below each
+`--runs` root. For the selected run it shows:
+
+- state (running / finished / aborted / stopped), progress, wall time and ETA,
+  taken from `log.txt` and the running `adcirc` process;
+- mass-balance plots from `dg_mass_balance.txt`;
+- elevation, speed (optionally with arrows), total depth, bathymetry and, for
+  the bowl, the error against the exact solution, for each `fort.63`/`fort.64`
+  snapshot. Dry areas are grey. Drag on the plot to zoom;
+- the tail of `log.txt`.
+
+The page refreshes every 3 s while the run is going (every 10 s otherwise).
+The server binds to all interfaces and has no login, so use it only on a
+trusted network. It never writes files or starts processes. If another machine
+can't connect, open the port in the firewall:
+`sudo ufw allow from 192.168.8.0/24 to any port 8000 proto tcp`.
+
 ## Diagnostics
 
 The following environment variables are read at the first time step

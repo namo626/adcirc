@@ -128,6 +128,8 @@ python3 tests/dgcg/gen_cases.py                 # synthetic cases (lake_at_rest,
 tests/dgcg/run_case.sh bowl                     # serial run + mass/accuracy summary
 ```
 
+- `tests/dgcg/monitor.py` (run with `~/venvs/adcirc/bin/python`) is a read-only
+  web page on port 8000 for watching runs from the LAN.
 - `ADCIRC_DG_MASSCHECK=1` writes `dg_mass_balance.txt`, a per-step
   local/global mass residual (serial runs, NRK=1 only). Residuals should stay
   at round-off.
