@@ -109,6 +109,11 @@ The following environment variables are read at the first time step
 - `ADCIRC_DG_FRONTNOADV=1` (**experimental**, not recommended) drops momentum
   advection in front elements, i.e. elements with a node that also belongs to
   a dry element.
+- `ADCIRC_DG_LIMSKIPFRONT=1` (**experimental**): the slope limiter leaves
+  front elements (elements with a node that also belongs to a dry element)
+  unlimited.
+- `ADCIRC_DG_LIMWETONLY=1` (**experimental**, not recommended): the limiter's
+  vertex bounds use only wet neighbour elements.
 - `ADCIRC_DG_TRACENODE=N` prints to stdout, every step, the advection,
   pressure and jump contributions to node N's momentum update, its velocity,
   and the depths and wet flags of its elements (lines starting with `TRACE`).
@@ -147,6 +152,17 @@ Tracing node 476 showed what happens:
 front really carries momentum. Bottom friction, which is applied implicitly,
 removes both the front spikes and the open-boundary instability. Both appear
 only in frictionless runs.
+
+Limiter variants (frictionless beach with `OBNOADV=1`; bowl ζ L2 at 0.75τ / τ / 1.5τ / 1.88τ):
+
+| variant | beach max \|u\|, steps > 2 m/s | lake at rest | bowl |
+|---|---|---|---|
+| current limiter | 9.7, 671 | at rest | 2.3e-2 / 1.7e-2 / 5.0e-2 / 2.4e-2 |
+| `LIMSKIPFRONT=1` | 1.2, 0 | at rest | 3.2e-2 / 1.9e-2 / 5.3e-2 / 2.7e-2 |
+| `LIMWETONLY=1` | 14.1, 634 | at rest | fails after τ/2 |
+
+With `LIMSKIPFRONT=1`, Shinnecock (2 days, max \|u\| 2.35 m/s vs 2.54 m/s)
+and `beach_fric` (0.35 vs 0.33 m/s) are essentially unchanged.
 
 ## Ocean boundary (2026-12-06, branch `claude-dgcg-oceanbc`)
 

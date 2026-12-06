@@ -10,7 +10,7 @@ module dg_integration
                  m_inv, phi_edge, phi_area, xfac, yfac, bathed, sfaced, negp, bath, srfac, ncele, nagp, &
                  bath, dbathdx, dbathdy, sfac_elem, nrk, leq, nieds, nleq, prep_DG, &
                  nodal_to_modal, modal_to_nodal, ze_nodal, dg_basis, ocean_p_mode, &
-                 ob_noadv, trace_node, front_noadv, front_node
+                 ob_noadv, trace_node, front_noadv, front_node, lim_skip_front, lim_wet_only
    use ADC_CONSTANTS, only: G
 #ifdef CMPI
    use mpi_f08, only: MPI_Send, MPI_INTEGER, MPI_Barrier, MPI_Abort, MPI_Finalize, &
@@ -121,6 +121,10 @@ contains
             if (st == 0) read (v, *) trace_node
             call get_environment_variable('ADCIRC_DG_FRONTNOADV', v, status=st)
             front_noadv = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_LIMSKIPFRONT', v, status=st)
+            lim_skip_front = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_LIMWETONLY', v, status=st)
+            lim_wet_only = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_OBNOADV', v, status=st)
             ob_noadv = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_OCEANCHECK', v, status=st)
@@ -1864,6 +1868,7 @@ contains
                   NBOR_EL = ELETAB(I, 1 + J)
 
                   !IF(noff(NBOR_EL).EQ.0) CYCLE ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
+                  if (lim_wet_only .and. noff(NBOR_EL) == 0) cycle
 
                   ZE_DG(J) = ZE(1, NBOR_EL, IRK + 1)
 
@@ -1976,6 +1981,10 @@ contains
                simd4: do i = block_start, block_end
                   jj = i - block_start + 1
                   IF(noff(I).EQ.1) then ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
+                  if (lim_skip_front .and. allocated(front_node)) then
+                     if (front_node(NM(I, 1)) .or. front_node(NM(I, 2)) .or. front_node(NM(I, 3))) cycle
+                  end if
+                  if (lim_wet_only .and. ZE_MIN1(NM(I, 1)) > ZE_MAX1(NM(I, 1))) cycle
 
                   ZE(2, I, IRK + 1) = -1.d0/6.d0*(ZEVERTEX(jj, 1) + ZEVERTEX(jj, 2)) &
                                       + 1.d0/3.d0*ZEVERTEX(jj, 3)

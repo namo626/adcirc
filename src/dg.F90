@@ -19,6 +19,7 @@ MODULE DG
    public :: edgeq, nfeds, qtratio
    public :: nfedn, fluxtype, jumpX, jumpY
    public :: ocean_p_mode, ob_noadv, trace_node, front_noadv, front_node
+   public :: lim_skip_front, lim_wet_only
 
    ! EXPERIMENT (ADCIRC_DG_OCEANP): how the momentum pressure gradient treats
    ! elevation-specified (ocean) boundary nodes.
@@ -38,6 +39,10 @@ MODULE DG
    ! set every step by momentum_area (dg_integration.F90).
    logical :: front_noadv = .false.
    logical, allocatable :: front_node(:)
+   ! EXPERIMENT: slope limiter in partially wet regions.
+   !   ADCIRC_DG_LIMSKIPFRONT=1: do not limit elements that have a front node.
+   !   ADCIRC_DG_LIMWETONLY=1: vertex bounds from wet neighbour elements only.
+   logical :: lim_skip_front = .false., lim_wet_only = .false.
 
    protected :: nedel, neled
    protected :: g2root, slopeflag
