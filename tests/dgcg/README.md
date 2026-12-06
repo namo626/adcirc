@@ -112,6 +112,12 @@ The following environment variables are read at the first time step
 - `ADCIRC_DG_LIMSKIPFRONT=1` (**experimental**): the slope limiter leaves
   front elements (elements with a node that also belongs to a dry element)
   unlimited.
+- `ADCIRC_DG_LIMNOFLAT=tol` (default 0.1; `tol <= 0` turns it off). In front
+  elements (a vertex belongs to both wet and dry elements, from the current
+  `NOFF`), if limiting would cut the max vertex deviation below `tol` times the
+  unlimited one, the element keeps its unlimited slope.
+  `ADCIRC_DG_LIMNOFLAT_KEEP=0` instead keeps `tol` times the unlimited slope (a
+  floor); this was tested and does not fix the spikes.
 - `ADCIRC_DG_LIMWETONLY=1` (**experimental**, not recommended): the limiter's
   vertex bounds use only wet neighbour elements.
 - `ADCIRC_DG_TRACENODE=N` prints to stdout, every step, the advection,
@@ -163,6 +169,25 @@ Limiter variants (frictionless beach with `OBNOADV=1`; bowl ζ L2 at 0.75τ / τ
 
 With `LIMSKIPFRONT=1`, Shinnecock (2 days, max \|u\| 2.35 m/s vs 2.54 m/s)
 and `beach_fric` (0.35 vs 0.33 m/s) are essentially unchanged.
+
+Narrower rule: front elements keep their unlimited slope only when the limiter
+would nearly flatten them (`LIMNOFLAT`, now the default with tol = 0.1):
+
+| variant | beach max \|u\|, steps > 2 m/s | lake at rest | bowl |
+|---|---|---|---|
+| **`LIMNOFLAT=0.1` (default)** | 1.5, 0 | at rest | 2.35e-2 / 1.68e-2 / 4.97e-2 / 2.38e-2 |
+| `LIMNOFLAT=0.3` | 1.4, 0 | | 2.34e-2 / 1.70e-2 / 4.96e-2 / 2.39e-2 |
+| `LIMNOFLAT=0.01` | 3.4, 60 | at rest | unchanged |
+| floor (`LIMNOFLAT_KEEP=0`), tol 0.1 or 0.3 | 10–11, 610–668 | at rest | unchanged |
+
+So the rule keeps bowl accuracy and removes the spikes, but only when the full
+unlimited slope is kept. Even 30% of it does not give enough pressure
+response. Shinnecock and `beach_fric` are essentially unchanged. With the
+default settings, the frictionless beach now fails at the open boundary after
+22.5 h instead of 11 h. A reviewer noted one risk: the elements that keep their
+full slope are the ones the limiter would cut hardest, and nothing bounds
+their upper-side overshoots (`positive_depth` only bounds depth from below). It
+has not shown up in any test so far.
 
 ## Ocean boundary (2026-12-06, branch `claude-dgcg-oceanbc`)
 

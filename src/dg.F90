@@ -19,7 +19,7 @@ MODULE DG
    public :: edgeq, nfeds, qtratio
    public :: nfedn, fluxtype, jumpX, jumpY
    public :: ocean_p_mode, ob_noadv, trace_node, front_noadv, front_node
-   public :: lim_skip_front, lim_wet_only
+   public :: lim_skip_front, lim_wet_only, lim_noflat_tol, lim_noflat_keep
 
    ! EXPERIMENT (ADCIRC_DG_OCEANP): how the momentum pressure gradient treats
    ! elevation-specified (ocean) boundary nodes.
@@ -40,9 +40,20 @@ MODULE DG
    logical :: front_noadv = .false.
    logical, allocatable :: front_node(:)
    ! EXPERIMENT: slope limiter in partially wet regions.
-   !   ADCIRC_DG_LIMSKIPFRONT=1: do not limit elements that have a front node.
+   !   ADCIRC_DG_LIMSKIPFRONT=1: do not limit elements that have a front node
+   !   (front flag computed in SLOPELIMITER from the current NOFF).
    !   ADCIRC_DG_LIMWETONLY=1: vertex bounds from wet neighbour elements only.
    logical :: lim_skip_front = .false., lim_wet_only = .false.
+   ! Slope floor for front elements (a vertex is a node that belongs to both wet and
+   ! dry elements, from the current NOFF): if limiting would cut the max vertex
+   ! deviation below lim_noflat_tol times its unlimited value, the element keeps
+   ! lim_noflat_tol times its unlimited slope instead. A flattened front element
+   ! has no pressure gradient, which lets central advection run away at draining
+   ! nodes. ADCIRC_DG_LIMNOFLAT=tol overrides; tol <= 0 turns it off.
+   real(8) :: lim_noflat_tol = 0.1d0
+   ! ADCIRC_DG_LIMNOFLAT_KEEP=1/0: such elements keep their full unlimited slope (1)
+   ! or a fraction lim_noflat_tol of it (0).
+   logical :: lim_noflat_keep = .true.
 
    protected :: nedel, neled
    protected :: g2root, slopeflag

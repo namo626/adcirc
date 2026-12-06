@@ -152,6 +152,11 @@ tests/dgcg/run_case.sh bowl                     # serial run + mass/accuracy sum
   destabilizes the beach case.
 - `ADCIRC_DG_TRACENODE=N` prints per-step momentum terms for one node. It is
   the quickest way to diagnose a local velocity blow-up.
+- Slope limiter: front elements (a vertex belongs to both wet and dry elements)
+  that the limiter would nearly flatten keep their unlimited slope
+  (`lim_noflat_tol` in `dg.F90`, default 0.1). Flattening them removes the
+  pressure gradient and lets advection run away at draining nodes.
+  `ADCIRC_DG_LIMNOFLAT=-1` restores the original limiter.
 - Frictionless wet/dry runs are a stress test: the front-spike and
   open-boundary instabilities disappear with quadratic friction (`beach_fric`).
 - Linear DG continuity follows `NOLIFA=0`, not `NOLICAT` (the DG-SWEM

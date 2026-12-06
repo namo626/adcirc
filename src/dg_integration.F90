@@ -10,7 +10,8 @@ module dg_integration
                  m_inv, phi_edge, phi_area, xfac, yfac, bathed, sfaced, negp, bath, srfac, ncele, nagp, &
                  bath, dbathdx, dbathdy, sfac_elem, nrk, leq, nieds, nleq, prep_DG, &
                  nodal_to_modal, modal_to_nodal, ze_nodal, dg_basis, ocean_p_mode, &
-                 ob_noadv, trace_node, front_noadv, front_node, lim_skip_front, lim_wet_only
+                 ob_noadv, trace_node, front_noadv, front_node, lim_skip_front, lim_wet_only, &
+                 lim_noflat_tol, lim_noflat_keep
    use ADC_CONSTANTS, only: G
 #ifdef CMPI
    use mpi_f08, only: MPI_Send, MPI_INTEGER, MPI_Barrier, MPI_Abort, MPI_Finalize, &
@@ -125,6 +126,10 @@ contains
             lim_skip_front = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_LIMWETONLY', v, status=st)
             lim_wet_only = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_LIMNOFLAT', v, status=st)
+            if (st == 0 .and. len_trim(v) > 0) read (v, *) lim_noflat_tol
+            call get_environment_variable('ADCIRC_DG_LIMNOFLAT_KEEP', v, status=st)
+            if (st == 0) lim_noflat_keep = (trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_OBNOADV', v, status=st)
             ob_noadv = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_OCEANCHECK', v, status=st)
@@ -1839,6 +1844,9 @@ contains
             real(SZ), dimension(blocksize, 3) :: zemin1, zemax1
 
             real(sz) :: REDFAC(blocksize), REDMAX(blocksize), bound, div(blocksize)
+            real(sz) :: dev_un, dev_lim
+            real(SZ), allocatable :: FRONT_L(:)
+            integer :: nwet_l
             real(sz) :: ze_dg(MNEI)
             real(SZ), allocatable :: ZE_MIN1(:), ZE_MAX1(:), QX_MIN1(:), QX_MAX1(:)
             real(SZ), allocatable :: QY_MIN1(:), QY_MAX1(:)
@@ -1849,6 +1857,7 @@ contains
 
             allocate (ZE_MIN1(NP), ZE_MAX1(NP), QX_MIN1(NP))
             allocate (QY_MIN1(NP), QY_MAX1(NP), QX_MAX1(NP))
+            allocate (FRONT_L(NP))
             !     FIND THE MAXIMUM AND MINIMUM OF EACH VARIABLE OVER ALL ELEMENTS
             !     SHARING A NODE
 
@@ -1863,6 +1872,14 @@ contains
                QY_MAX1(I) = -99999.d0
 
                NO_NBORS = EL_COUNT(I)
+
+               ! Front node: belongs to both wet and dry elements (current NOFF)
+               nwet_l = 0
+               do J = 1, NO_NBORS
+                  nwet_l = nwet_l + noff(ELETAB(I, 1 + J))
+               end do
+               FRONT_L(I) = 0.d0
+               if (nwet_l > 0 .and. nwet_l < NO_NBORS) FRONT_L(I) = 1.d0
 
                do J = 1, NO_NBORS
                   NBOR_EL = ELETAB(I, 1 + J)
@@ -1885,6 +1902,7 @@ contains
 #ifdef CMPI
             call UPDATER(ZE_MIN1, ZE_MAX1, QX_MIN1, 3)
             call UPDATER(QX_MAX1, QY_MIN1, QY_MAX1, 3)
+            call UPDATER(FRONT_L, QX_MIN1, QX_MAX1, 1)
 #endif
 
             bb = 1
@@ -1981,10 +1999,30 @@ contains
                simd4: do i = block_start, block_end
                   jj = i - block_start + 1
                   IF(noff(I).EQ.1) then ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
-                  if (lim_skip_front .and. allocated(front_node)) then
-                     if (front_node(NM(I, 1)) .or. front_node(NM(I, 2)) .or. front_node(NM(I, 3))) cycle
+                  if (lim_skip_front) then
+                     if (FRONT_L(NM(I, 1)) + FRONT_L(NM(I, 2)) + FRONT_L(NM(I, 3)) > 0.d0) cycle
                   end if
                   if (lim_wet_only .and. ZE_MIN1(NM(I, 1)) > ZE_MAX1(NM(I, 1))) cycle
+                  ! Front elements keep at least a fraction lim_noflat_tol of their
+                  ! unlimited slope (vertex deviation from the mean), so the limiter
+                  ! cannot flatten them and remove their pressure gradient.
+                  if (lim_noflat_tol > 0.d0) then
+                     if (FRONT_L(NM(I, 1)) + FRONT_L(NM(I, 2)) + FRONT_L(NM(I, 3)) > 0.d0) then
+                        dev_un = 0.d0
+                        do k = 1, 3
+                           dev_un = max(dev_un, abs(PHI_CORNER(2, k, 1)*ZEC(jj, 2) + &
+                                                    PHI_CORNER(3, k, 1)*ZEC(jj, 3)))
+                        end do
+                        dev_lim = maxval(abs(ZEVERTEX(jj, :) - ZEC(jj, 1)))
+                        if (dev_un > 0.d0 .and. dev_lim < lim_noflat_tol*dev_un) then
+                           if (.not. lim_noflat_keep) then
+                              ZE(2, I, IRK + 1) = lim_noflat_tol*ZEC(jj, 2)
+                              ZE(3, I, IRK + 1) = lim_noflat_tol*ZEC(jj, 3)
+                           end if
+                           cycle
+                        end if
+                     end if
+                  end if
 
                   ZE(2, I, IRK + 1) = -1.d0/6.d0*(ZEVERTEX(jj, 1) + ZEVERTEX(jj, 2)) &
                                       + 1.d0/3.d0*ZEVERTEX(jj, 3)
