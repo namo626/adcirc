@@ -43,7 +43,7 @@ Check the change for these, in priority order:
 2. **Wet/dry consistency.** The same edge or element must be classified the
    same way wherever it is used: `INTERNAL_EDGE_HYDRO`, `ocean_edge_hydro`,
    `FLOW_EDGE_HYDRO`, `positive_depth`, `jump_EDGE_HYDRO` (including the
-   `ADCIRC_DG_JUMPSKIP` path), and `Mom_Eqs_New_NC` in `src/momentum.F`
+   default dry-edge skip and the `ADCIRC_DG_JUMPALL` path), and `Mom_Eqs_New_NC` in `src/momentum.F`
    (`NOFF`/`WDFLG`, `NODECODE`). Also check when each flag is updated within
    the step relative to when it is read. A mismatch of exactly this kind
    between the jump term and the momentum assembly caused the lake-at-rest

@@ -7,7 +7,7 @@
 # CASE is a directory name under tests/dgcg/cases (e.g. bowl, lake_at_rest)
 # or a path to a directory with fort.14/fort.15[/fort.13]. RUNDIR defaults to
 # tests/dgcg/runs/<case name> and is recreated. Extra environment variables
-# (e.g. ADCIRC_DG_JUMPSKIP=1) pass through. ADCIRC defaults to build/adcirc;
+# (e.g. ADCIRC_DG_JUMPALL=1) pass through. ADCIRC defaults to build/adcirc;
 # override with ADCIRC=/path/to/adcirc.
 set -euo pipefail
 

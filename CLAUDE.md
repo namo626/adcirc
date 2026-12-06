@@ -79,6 +79,10 @@ of 5 or 6 also enables DG, with constant or R-CLIPER rain via
 - `NOFF`: elemental wet/dry flag ω_K (1 = wet). It is copied to `WDFLG` inside the
   DG solver.
 - `NODECODE`: nodal wet/dry flag. With `DG_CONT` it is set only in `WRITE_RESULTS`.
+- `TotalArea`, `MJU`: the wet area and the number of wet elements around each
+  node. The lumped CG momentum load vector is divided by these. With `DG_CONT`
+  they are recomputed from `NOFF` every step by `momentum_area` (end of
+  `DG_HYDRO_TIMESTEP`), because `computeWettingAndDrying` is bypassed.
 - `ETA2`: nodal elevation, used *only* for output and bottom friction
   (`nodalattr.F: apply2dbottomfriction`). It is not the DG solution.
 - `PHI_CORNER`, `PHI_EDGE`, `PHI_AREA`: the Dubiner basis evaluated at element
@@ -133,8 +137,12 @@ tests/dgcg/run_case.sh bowl                     # serial run + mass/accuracy sum
 - `ADCIRC_DG_MASSCHECK=1` writes `dg_mass_balance.txt`, a per-step
   local/global mass residual (serial runs, NRK=1 only). Residuals should stay
   at round-off.
-- `ADCIRC_DG_JUMPSKIP=1` is an experimental option that skips pressure-jump
-  terms at wet/dry edges. It fixes the lake-at-rest instability.
+- `ADCIRC_DG_AREACHECK=1` writes `dg_area_check.txt`, which logs per-step changes in the
+  lumped momentum areas (serial).
+- By default, `jump_EDGE_HYDRO` skips pressure-jump terms on edges with a dry
+  neighbour. This is consistent with momentum being assembled over wet elements
+  only, and it fixes the lake-at-rest instability. `ADCIRC_DG_JUMPALL=1`
+  restores the original all-edge behaviour.
 - The explicit DG step needs a Courant number of about 1/3 or less on the
   smallest element. Time steps from ADCIRC/GWCE fort.15 files are usually far
   too large.

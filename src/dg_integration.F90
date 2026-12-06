@@ -33,7 +33,18 @@ module dg_integration
    real(8), allocatable :: mb_ze_old(:)
       !! Element-mean elevation at the start of the step
    real(8) :: mb_vol0 = 0.d0, mb_cum_inflow = 0.d0
-   logical :: jump_skip_dry = .false.  ! EXPERIMENT: ADCIRC_DG_JUMPSKIP=1
+   ! Pressure-jump edges, eq. (4). Momentum is assembled over wet elements only
+   ! (NCELE = NOFF, TotalArea = wet area), so the consistent jump term uses only
+   ! edges interior to the wet region: edges with a dry neighbour are skipped.
+   ! ADCIRC_DG_JUMPALL=1 restores the original behaviour (all interior edges).
+   logical :: jump_skip_dry = .true.
+
+   ! Lumped momentum area. With DG_CONT, wetdry.F (which normally updates TotalArea
+   ! and MJU) is bypassed, so momentum_area recomputes both every step from NOFF,
+   ! matching the elements Mom_Eqs_New_NC assembles (NCELE = NOFF).
+   ! ADCIRC_DG_AREACHECK=1 logs how much they changed to dg_area_check.txt (serial).
+   logical :: area_check_on = .false.
+   integer :: area_unit
 
    public :: DG_HYDRO_TIMESTEP
 contains
@@ -78,8 +89,18 @@ contains
          block
             character(len=8) :: v
             integer :: st
-            call get_environment_variable('ADCIRC_DG_JUMPSKIP', v, status=st)
-            jump_skip_dry = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_JUMPALL', v, status=st)
+            jump_skip_dry = .not. (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_AREACHECK', v, status=st)
+            area_check_on = (st == 0 .and. trim(v) == '1')
+#ifdef CMPI
+            area_check_on = .false.
+#endif
+            if (area_check_on) then
+               open (newunit=area_unit, file='dg_area_check.txt', status='replace', action='write')
+               write (area_unit, '(a)') '# it time(s) n_undivided n_mismatch max|u| node_maxu '// &
+                  'TotalArea(node) wetArea(node) nodecode(node) n_wet_elem_of_node n_elem_of_node'
+            end if
          end block
       end if
 
@@ -247,7 +268,75 @@ contains
       call modal_to_nodal(ze(:,:,1), ze_nodal(:,:,2))
       call computeOceanPressure(timeh, .false.)
 
+      call momentum_area(IT, real(IT, 8)*DTDP)
+
    end subroutine DG_HYDRO_TIMESTEP
+
+   subroutine momentum_area(it, t)
+      !! Set TotalArea and MJU (used to normalize the lumped CG momentum load
+      !! vector) from the elements Mom_Eqs_New_NC actually assembles (NCELE = NOFF).
+      !! This is what totalAreaCalc/wetdry.F do for the GWCE path. With
+      !! ADCIRC_DG_AREACHECK=1, first log how far the old values were off.
+      use mesh, only: TotalArea, MJU, areas, NE
+      use sizes, only: mnp
+#ifdef CMPI
+      use messenger, only: updateR
+      use global, only: dumy1, dumy2
+#endif
+      implicit none
+      integer, intent(in) :: it
+      real(8), intent(in) :: t
+      real(8), allocatable, save :: wet_area(:)
+      integer, allocatable, save :: n_wet(:), n_all(:)
+      integer :: ie, k, n, i, imax, n_undiv, n_mis
+      real(8) :: s, smax
+
+      if (.not. allocated(wet_area)) allocate (wet_area(mnp), n_wet(mnp), n_all(mnp))
+      wet_area = 0.d0
+      n_wet = 0
+      n_all = 0
+      do ie = 1, NE
+         do k = 1, 3
+            n = NM(ie, k)
+            n_all(n) = n_all(n) + 1
+            if (noff(ie) == 1) then
+               wet_area(n) = wet_area(n) + 0.5d0*areas(ie)
+               n_wet(n) = n_wet(n) + 1
+            end if
+         end do
+      end do
+
+      if (area_check_on) then
+         n_undiv = 0
+         n_mis = 0
+         smax = -1.d0
+         imax = 1
+         do i = 1, mnp
+            if (wet_area(i) > 0.d0) then
+               if (TotalArea(i) == 0.d0) n_undiv = n_undiv + 1
+               if (abs(TotalArea(i) - wet_area(i)) > 1.d-12*wet_area(i)) n_mis = n_mis + 1
+            end if
+            s = hypot(uu1(i), vv1(i))
+            if (s > smax) then
+               smax = s
+               imax = i
+            end if
+         end do
+         ! uu1 here is the velocity from the previous momentum solve. TotalArea is
+         ! still the value that solve used; n_mismatch counts nodes whose wet area
+         ! changed during this step's DG update.
+         write (area_unit, '(i8,1x,es14.6,2(1x,i7),1x,es12.4,1x,i7,2(1x,es12.4),3(1x,i3))') &
+            it, t, n_undiv, n_mis, smax, imax, TotalArea(imax), wet_area(imax), &
+            nodecode(imax), n_wet(imax), n_all(imax)
+         if (mod(it, 100) == 0) flush (area_unit)
+      end if
+
+      TotalArea(1:mnp) = wet_area
+      MJU(1:mnp) = max(n_wet, 1)
+#ifdef CMPI
+      call updateR(TotalArea, dumy1, dumy2, 1)
+#endif
+   end subroutine momentum_area
 
    
 

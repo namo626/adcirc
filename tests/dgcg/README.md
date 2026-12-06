@@ -10,7 +10,7 @@ goal here.
 cmake --build build                      # from the repo root
 python3 tests/dgcg/gen_cases.py          # writes cases/{lake_at_rest,bowl,beach}
 tests/dgcg/run_case.sh lake_at_rest      # runs in tests/dgcg/runs/lake_at_rest
-ADCIRC_DG_JUMPSKIP=1 tests/dgcg/run_case.sh lake_at_rest   # experimental option, see below
+ADCIRC_DG_JUMPALL=1 tests/dgcg/run_case.sh lake_at_rest    # old jump-term behaviour, see below
 python3 tests/dgcg/analyze.py tests/dgcg/runs/bowl          # re-analyze a run
 ```
 
@@ -77,26 +77,48 @@ The following environment variables are read at the first time step
     operator or the limiter shows up here.
   - Global: `V(t) − V(0) − ∫ (net boundary inflow) dt`.
   - Columns: `it time V dV cum_inflow global_err rel_global_err max|r_K|/A_K sum|r_K| n_wet`.
-- `ADCIRC_DG_JUMPSKIP=1` (**experimental**) skips the eq. (4) pressure-jump
-  term on any interior edge with a dry neighbour. This matches the momentum
-  assembly, which already skips dry elements. The default (off) is the
-  original behaviour.
+- `ADCIRC_DG_JUMPALL=1` restores the original eq. (4) jump term, summed over
+  every interior edge. By default, edges with a dry neighbour are skipped
+  (this used to be the opt-in `ADCIRC_DG_JUMPSKIP=1`). Momentum is assembled
+  over wet elements only, and `TotalArea` is the wet area, so the consistent
+  weak form keeps only the jumps on edges inside the wet region. With the old
+  edge set, jump forcing from dry elements is divided by the wet area alone,
+  which drives the front instability.
+- `ADCIRC_DG_AREACHECK=1` writes `dg_area_check.txt` (serial only), one row per
+  step. Columns: `it time n_undivided n_mismatch max|u| node TotalArea(node)
+  wetArea(node) nodecode(node) n_wet_elem n_elem`. `n_mismatch` counts the
+  nodes whose wet area changed during the step's DG update. `max|u|` is taken
+  from the previous momentum solve.
 
-## Status (2026-12-06, branch `claude-dgcg`)
+## Status (2026-12-06, branch `claude-dgcg-shoreline`)
 
-| Case | Default | `JUMPSKIP=1` |
-|---|---|---|
-| quarterannular | runs; mass error ~1e-16 | (not run) |
-| lake_at_rest | **unstable**: \|u\| grows exponentially from round-off at island shoreline nodes (3e-13 → 4e-10 → 2e-6 m/s at t = 20, 40, 60 min); finishes the 1 h run but would abort later (it aborted at t≈2450 s when seeded with a 1e-11 m/s perturbation) | at rest to round-off: max \|u\| 2e-17 m/s, max \|ζ\| 2e-19 m |
-| bowl (dx=100) | runs 2 periods; ζ L2 error 5e-3 to 7e-2 m | runs; errors ~20 % larger |
-| beach | **fails** at the first run-up (t≈1850–2600 s): shoreline CG velocity blows up (≈ −26 m/s in 0.1 m of water), then "Mass violation" abort. Independent of H0 (0.01–0.2), dt (÷4), friction | same |
-| shinnecock (dt=0.5 s) | **fails** at t≈3750 s (≈1 h): CG velocity blows up near the inlet (≈43 m/s at a wet/dry edge, elements 5051/5052) | lasts ~6.5× longer, then **fails** at t≈24300 s (6.8 h): ≈117 m/s at a wet/wet edge, elements 5040/5041 near the inlet |
+Two changes on this branch. First, the lumped momentum areas `TotalArea` and `MJU` are recomputed every step
+from `NOFF` (`momentum_area` in `dg_integration.F90`). Before this, `DG_CONT`
+bypassed `computeWettingAndDrying`, so they kept their start-up values:
+- A node that was dry at t=0 had `TotalArea = 0`. `Mom_Eqs_New_NC` then
+  skipped the division by area, so the node's velocity update was too large
+  by a factor of about the area itself. This is what killed the beach at its
+  first run-up.
+- A node that had since dried kept its larger start-up area. That
+  artificially damped the front instability that the dry-edge jump skip cures.
+
+Second, jump terms on edges with a dry neighbour are skipped by default (see
+`ADCIRC_DG_JUMPALL` above). Subgrid runs with `DG_CONT` now abort at the first
+step, because `computeWettingAndDrying` would overwrite `NOFF` and the areas.
+
+| Case | Before the area fix | Area fix + `JUMPALL=1` | **Current default** (area fix + dry-edge jump skip) |
+|---|---|---|---|
+| quarterannular | runs; mass error ~1e-16 | (not run) | runs; mass error ~1e-15 |
+| lake_at_rest | **unstable**: \|u\| grows exponentially from round-off at island shoreline nodes (3e-13 → 4e-10 → 2e-6 m/s at t = 20, 40, 60 min) | identical (no wetting or drying) | at rest to round-off: max \|u\| 2e-17 m/s, max \|ζ\| 2e-19 m |
+| bowl (dx=100) | runs 2 periods; ζ L2 at τ 2.1e-2, at 1.5τ 7.1e-2 | **fails** at 0.99τ: \|u\| grows ~7 %/step at a front node with 2 of 4 elements wet | runs 2 periods; ζ L2 at τ 1.7e-2, at 1.5τ 5.0e-2; wet region closer to exact while wetting |
+| beach | **fails** at the first run-up (t≈2450 s): a newly wet node with `TotalArea = 0` jumps to 23 m/s | **fails** at t≈28000 s (7.8 h), at a partially wet front node | **fails** at t≈39800 s (11 h), at open-boundary node 72 (x=0) between two wet elements, ζ≈3.4 m against a 1 m tide |
+| shinnecock (dt=0.5 s) | **fails** at t≈3750 s (≈1 h), ≈43 m/s at a wet/dry edge; with JUMPSKIP at t≈24300 s (6.8 h) | (not run) | **finishes** the full 2 days; max \|u\| at the end 0.78 m/s; mass error ≲1.3e-14 |
 
 In every run, including the ones that blew up, local and global mass balance
 held to round-off up to the abort: max |r_K|/A_K ≲ 2e-15 m and relative global
 error ≲ 2e-14.
 
-Bowl ζ L2 error (default mode) at selected times:
+Bowl ζ L2 error (before the area fix, default mode) at selected times:
 
 | dx (m) | t = τ/8 | τ/4 | τ/2 | 3τ/4 | τ |
 |---|---|---|---|---|---|

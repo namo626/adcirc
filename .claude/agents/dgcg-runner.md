@@ -35,7 +35,7 @@ The caller wants numbers and failure details, not raw logs. Read `CLAUDE.md` and
   them.
 - `ADCIRC=$PWD/build/adcirc tests/dgcg/run_case.sh CASE [RUNDIR]` runs one case
   serially with `ADCIRC_DG_MASSCHECK=1` and prints the `analyze.py` summary.
-  Other environment variables, such as `ADCIRC_DG_JUMPSKIP=1`, pass through.
+  Other environment variables, such as `ADCIRC_DG_JUMPALL=1`, pass through.
   Always set `ADCIRC` explicitly so that the run uses this tree's binary.
 - For variants such as a different dt, H0 or end time, copy the case into a
   new run directory and edit the copy's `fort.15`. Never edit
