@@ -98,8 +98,8 @@ of 5 or 6 also enables DG, with constant or R-CLIPER rain via
   not the weakly enforced DG values. The summary PDF notes that the DG values were
   inaccurate there.
 - The debug checks (`check_bathy`, `check_element_depth`, `check_edge_depth`) are
-  wrapped in `#ifndef NDEBUG`. CMake does not add `-DNDEBUG` to the Fortran flags
-  by default, so these checks run every RK stage unless you pass the flag yourself.
+  wrapped in `#ifndef NDEBUG`. `CMakeLists.txt` defines `NDEBUG` for Fortran in
+  every build type except Debug, so these checks only run in Debug builds.
 - `src/dg.F90` is a large port from DG-SWEM, and much of it (higher-p and
   general-quadrature code) is unused at p=1. Prefer small, targeted edits there.
 - Fortran sources mix fixed form (`.F`) and free form (`.F90`). Match the form of
@@ -119,6 +119,22 @@ which are not used for this branch.
 
 ## Testing / validation
 
-<!-- TODO(user): fill in the test cases (location, fort.15 settings), the commands to
-     run them in serial and in parallel, and how results are judged (reference
-     solutions, mass conservation checks, comparison against GWCE runs). -->
+The cases are in `tests/dgcg/`; see its README for details and current status.
+Priorities, in order: wet/dry robustness and **local mass balance**, then
+accuracy against analytical solutions. Matching GWCE results is *not* a goal.
+
+```bash
+python3 tests/dgcg/gen_cases.py                 # synthetic cases (lake_at_rest, bowl, beach)
+tests/dgcg/run_case.sh bowl                     # serial run + mass/accuracy summary
+```
+
+- `ADCIRC_DG_MASSCHECK=1` writes `dg_mass_balance.txt`, a per-step
+  local/global mass residual (serial runs, NRK=1 only). Residuals should stay
+  at round-off.
+- `ADCIRC_DG_JUMPSKIP=1` is an experimental option that skips pressure-jump
+  terms at wet/dry edges. It fixes the lake-at-rest instability.
+- The explicit DG step needs a Courant number of about 1/3 or less on the
+  smallest element. Time steps from ADCIRC/GWCE fort.15 files are usually far
+  too large.
+- The DG path has no tidal potential or atmospheric pressure in the pressure
+  gradient, so use `NTIP=0` and `NWS=0`. Boundary type 52 is also unsupported.

@@ -223,7 +223,6 @@ C... SB
       INTEGER NBDI
       INTEGER NNFirst
 
-      real(8) perturb
       REAL(8) BTP1N1, BTP1N2, BTP1N3, BTP2N1, BTP2N2, BTP2N3
       REAL(8) DBTPDXA, DBTPDYA, DBTPDX1A, DBTPDY1A, DBTPDX2A, DBTPDY2A
       REAL(8) DBCPDX1A, DBCPDY1A, DBCPDX2A, DBCPDY2A
@@ -302,11 +301,6 @@ C..... DW
 C     WJP: initialize baroclinic pressure gradients to zero
       DBCPDX1A = 0d0; DBCPDX2A = 0d0; DBCPDX3A = 0d0;
       DBCPDY1A = 0d0; DBCPDY2A = 0d0; DBCPDY3A = 0d0;
-
-      ! initial perturbation test
-      if (it == 1) then
-         vv1 = vv1 + 1d-11
-      endif
 
 
       DO IE=1,NE

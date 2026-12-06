@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Generate the synthetic DG-CG test cases (fort.14, fort.15, fort.13).
+
+All cases are frictionless, Cartesian (ICS=1) and use IM=4 (DG continuity).
+Meshes are structured rectangles split into triangles with alternating
+diagonals; interior nodes can be jittered so the mesh is not symmetric.
+
+    python3 gen_cases.py                 # all cases at default resolution
+    python3 gen_cases.py bowl --dx 200   # one case, custom resolution
+    python3 gen_cases.py --list
+
+Cases
+-----
+lake_at_rest   Closed basin with an emerged island and a dry beach, water at
+               rest (zeta=0). Exact solution: nothing moves (Bunya et al. 2009, 4.1).
+bowl           Thacker's parabolic bowl, closed basin with moving shoreline.
+               Analytical solution (Bunya et al. 2009, 4.5).
+beach          Tidal flow on a planar sloping beach driven by an elevation
+               boundary. No exact solution; tests wetting/drying fronts and
+               mass balance with boundary fluxes.
+"""
+import argparse
+import math
+import os
+import random
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+G = 9.81
+
+# Thacker / Bunya parabolic bowl constants
+BOWL_A = 1.6e-7      # 1/m, bottom elevation z_b = a r^2
+BOWL_X = 1.0         # 1/m
+BOWL_Y = 0.41884     # 1/m
+BOWL_OMEGA = math.sqrt(8.0 * G * BOWL_A)
+BOWL_PERIOD = 2.0 * math.pi / BOWL_OMEGA
+
+
+def bowl_exact(x, y, t):
+    """Exact total depth H and velocity (u, v) for the parabolic bowl."""
+    c = math.cos(BOWL_OMEGA * t)
+    s = math.sin(BOWL_OMEGA * t)
+    den = BOWL_X + BOWL_Y * c
+    r2 = x * x + y * y
+    H = 1.0 / den + BOWL_A * (BOWL_Y**2 - BOWL_X**2) * r2 / den**2
+    if H <= 0.0:
+        return 0.0, 0.0, 0.0
+    f = -BOWL_Y * BOWL_OMEGA * s / (2.0 * den)
+    return H, f * x, f * y
+
+
+def bowl_depth(x, y):
+    """ADCIRC depth DP (positive down) for the bowl: z_b = a r^2, so DP = -a r^2."""
+    return -BOWL_A * (x * x + y * y)
+
+
+# --------------------------------------------------------------------------
+# Mesh
+# --------------------------------------------------------------------------
+class Mesh:
+    def __init__(self, x0, x1, y0, y1, nx, ny, jitter=0.0, seed=1):
+        self.nx, self.ny = nx, ny
+        dx = (x1 - x0) / nx
+        dy = (y1 - y0) / ny
+        rng = random.Random(seed)
+        self.x, self.y = [], []
+        for j in range(ny + 1):
+            for i in range(nx + 1):
+                xi = x0 + i * dx
+                yj = y0 + j * dy
+                if 0 < i < nx and 0 < j < ny and jitter > 0:
+                    xi += jitter * dx * (2 * rng.random() - 1)
+                    yj += jitter * dy * (2 * rng.random() - 1)
+                self.x.append(xi)
+                self.y.append(yj)
+        self.elems = []
+        for j in range(ny):
+            for i in range(nx):
+                n00 = self.nid(i, j)
+                n10 = self.nid(i + 1, j)
+                n01 = self.nid(i, j + 1)
+                n11 = self.nid(i + 1, j + 1)
+                if (i + j) % 2 == 0:
+                    self.elems += [(n00, n10, n11), (n00, n11, n01)]
+                else:
+                    self.elems += [(n00, n10, n01), (n10, n11, n01)]
+
+    def nid(self, i, j):
+        """1-based node number of grid point (i, j)."""
+        return j * (self.nx + 1) + i + 1
+
+    def ccw_perimeter(self):
+        """Boundary nodes counter-clockwise starting at (0, 0)."""
+        nx, ny = self.nx, self.ny
+        p = [self.nid(i, 0) for i in range(nx + 1)]
+        p += [self.nid(nx, j) for j in range(1, ny + 1)]
+        p += [self.nid(i, ny) for i in range(nx - 1, -1, -1)]
+        p += [self.nid(0, j) for j in range(ny - 1, 0, -1)]
+        return p
+
+    def write_fort14(self, path, title, depth, open_bnd=None, land_bnd=None):
+        """depth(x, y) -> DP. open_bnd: list of node lists (elevation BC).
+        land_bnd: list of (ibtype, node list)."""
+        open_bnd = open_bnd or []
+        land_bnd = land_bnd or []
+        with open(path, "w") as f:
+            f.write(f"{title}\n")
+            f.write(f"{len(self.elems)} {len(self.x)}\n")
+            for k, (x, y) in enumerate(zip(self.x, self.y), 1):
+                f.write(f"{k} {x:.6f} {y:.6f} {depth(x, y):.10f}\n")
+            for k, (a, b, c) in enumerate(self.elems, 1):
+                f.write(f"{k} 3 {a} {b} {c}\n")
+            f.write(f"{len(open_bnd)} ! NOPE\n")
+            f.write(f"{sum(len(s) for s in open_bnd)} ! NETA\n")
+            for s in open_bnd:
+                f.write(f"{len(s)} 0 ! NVDLL\n")
+                f.writelines(f"{n}\n" for n in s)
+            f.write(f"{len(land_bnd)} ! NBOU\n")
+            f.write(f"{sum(len(s) for _, s in land_bnd)} ! NVEL\n")
+            for ibtype, s in land_bnd:
+                f.write(f"{len(s)} {ibtype} ! NVELL IBTYPE\n")
+                f.writelines(f"{n}\n" for n in s)
+
+
+def write_fort13(path, mesh, title, eta0):
+    """Initial elevation via sea_surface_height_above_geoid (cold start)."""
+    vals = [(k, eta0(x, y)) for k, (x, y) in enumerate(zip(mesh.x, mesh.y), 1)]
+    nondef = [(k, v) for k, v in vals if v != 0.0]
+    with open(path, "w") as f:
+        f.write(f"{title}\n{len(mesh.x)}\n1\n")
+        f.write("sea_surface_height_above_geoid\nm\n1\n0.0\n")
+        f.write("sea_surface_height_above_geoid\n")
+        f.write(f"{len(nondef)}\n")
+        f.writelines(f"{k} {v:.12f}\n" for k, v in nondef)
+
+
+# --------------------------------------------------------------------------
+# fort.15
+# --------------------------------------------------------------------------
+def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
+                 dramp=0.0, nodal_attrs=(), tide=None):
+    """tide: None or (amplitude, period_s, n_open_nodes) for one constituent."""
+    nwp = len(nodal_attrs)
+    L = []
+
+    def add(val, comment):
+        L.append(f"{val:<40s} ! {comment}")
+
+    add(title[:32], "RUNDES")
+    add("DGCG-TEST", "RUNID")
+    add("1", "NFOVER")
+    add("1", "NABOUT")
+    add(str(max(1, nspool)), "NSCREEN")
+    add("0", "IHOT")
+    add("1", "ICS - Cartesian")
+    add("4", "IM - 2DDI with DG continuity")
+    add("0", "NOLIBF - linear friction (TAU=0 below -> frictionless)")
+    add("2", "NOLIFA - finite amplitude + wetting/drying")
+    add(str(nolica), "NOLICA")
+    add(str(nolica), "NOLICAT")
+    add(str(nwp), "NWP")
+    for a in nodal_attrs:
+        add(a, "AttrName")
+    add("0", "NCOR")
+    add("0", "NTIP")
+    add("0", "NWS")
+    add(str(nramp), "NRAMP")
+    add(f"{G}", "G")
+    add("0.005", "TAU0 (unused by DG)")
+    add(f"{dt}", "DTDP")
+    add("0.0", "STATIM")
+    add("0.0", "REFTIM")
+    add(f"{rnday:.10f}", "RNDAY")
+    add(f"{dramp}", "DRAMP")
+    add("0.35 0.30 0.35", "A00 B00 C00")
+    add(f"{h0} 0 0 0.01", "H0 NODEDRYMIN NODEWETMIN VELMIN")
+    add("0.0 0.0", "SLAM0 SFEA0")
+    add("0.0", "TAU - linear friction coefficient (off)")
+    add("0.0", "ESLM - lateral viscosity (off)")
+    add("0.0", "CORI")
+    add("0", "NTIF")
+    if tide is None:
+        add("0", "NBFR")
+    else:
+        amp, period, nopen = tide
+        add("1", "NBFR")
+        add("T1", "BOUNTAG")
+        add(f"{2 * math.pi / period:.12e} 1.0 0.0", "AMIG FF FACE")
+        add("T1", "ALPHAE")
+        for _ in range(nopen):
+            L.append(f"{amp} 0.0")
+    add("110.0", "ANGINN")
+    add("0 0.0 0.0 0", "NOUTE TOUTSE TOUTFE NSPOOLE")
+    add("0", "NSTAE")
+    add("0 0.0 0.0 0", "NOUTV TOUTSV TOUTFV NSPOOLV")
+    add("0", "NSTAV")
+    add(f"1 0.0 {rnday:.10f} {nspool}", "NOUTGE TOUTSGE TOUTFGE NSPOOLGE")
+    add(f"1 0.0 {rnday:.10f} {nspool}", "NOUTGV TOUTSGV TOUTFGV NSPOOLGV")
+    add("0", "NFREQ")
+    add("0.0 0.0 1 0.0", "THAS THAF NHAINC FMV")
+    add("0 0 0 0", "NHASE NHASV NHAGE NHAGV")
+    add("0 0", "NHSTAR NHSINC")
+    add("1 0 1.E-10 25", "ITITER ISLDIA CONVCR ITMAX")
+    with open(path, "w") as f:
+        f.write("\n".join(L) + "\n")
+
+
+# --------------------------------------------------------------------------
+# Cases
+# --------------------------------------------------------------------------
+def case_lake_at_rest(outdir, dx=50.0, h0=0.01):
+    """4 km x 2 km closed basin, depth 1 m, Gaussian island emerging 1 m above
+    the datum, and a beach rising to 2 m above the datum on the east side."""
+    Lx, Ly = 4000.0, 2000.0
+    nx, ny = round(Lx / dx), round(Ly / dx)
+    m = Mesh(0, Lx, 0, Ly, nx, ny, jitter=0.2, seed=7)
+
+    def depth(x, y):
+        d = 1.0 - 2.0 * math.exp(-((x - 1500) ** 2 + (y - 1000) ** 2) / 400.0**2)
+        d -= 0.003 * max(0.0, x - 3000.0)
+        return d
+
+    perim = m.ccw_perimeter()
+    m.write_fort14(os.path.join(outdir, "fort.14"), f"lake_at_rest dx={dx}", depth,
+                   land_bnd=[(0, perim + [perim[0]])])
+    dt = round(0.1 * dx / math.sqrt(G * 1.0), 3)
+    rnday = 3600.0 / 86400.0
+    nsteps = round(rnday * 86400 / dt)
+    write_fort15(os.path.join(outdir, "fort.15"), "lake at rest", dt, rnday, h0,
+                 nspool=max(1, nsteps // 12), nolica=1)
+    return dict(dt=dt, nsteps=nsteps, ne=len(m.elems), np=len(m.x))
+
+
+def case_bowl(outdir, dx=100.0, h0=1e-3, periods=2.0):
+    """Thacker's parabolic bowl on [-4000, 4000]^2 (Bunya et al. 2009, 4.5)."""
+    L = 4000.0
+    n = round(2 * L / dx)
+    m = Mesh(-L, L, -L, L, n, n, jitter=0.2, seed=11)
+    perim = m.ccw_perimeter()
+    m.write_fort14(os.path.join(outdir, "fort.14"), f"parabolic_bowl dx={dx}",
+                   bowl_depth, land_bnd=[(0, perim + [perim[0]])])
+
+    def eta0(x, y):
+        H, _, _ = bowl_exact(x, y, 0.0)
+        return max(H, h0) - bowl_depth(x, y)
+
+    write_fort13(os.path.join(outdir, "fort.13"), m, "parabolic bowl initial elevation", eta0)
+    # max wave speed ~ sqrt(g H_max) + |u|max ~ 2.6 + 2.5 m/s
+    dt = round(0.1 * dx / 5.0, 3)
+    rnday = periods * BOWL_PERIOD / 86400.0
+    nsteps = round(rnday * 86400 / dt)
+    nspool = max(1, round(BOWL_PERIOD / 8 / dt))   # output every tau/8
+    write_fort15(os.path.join(outdir, "fort.15"), "parabolic bowl", dt, rnday, h0,
+                 nspool=nspool, nolica=1,
+                 nodal_attrs=("sea_surface_height_above_geoid",))
+    return dict(dt=dt, nsteps=nsteps, ne=len(m.elems), np=len(m.x),
+                period=BOWL_PERIOD)
+
+
+def case_beach(outdir, dx=200.0, h0=0.01, amp=1.0, period=43200.0, rnday=2.0):
+    """14 km x 1.2 km channel. Depth 5 m at the open boundary (x=0), rising
+    linearly to 2 m above datum at x=14 km. Tidal elevation at x=0."""
+    Lx, Ly = 14000.0, 1200.0
+    nx, ny = round(Lx / dx), max(2, round(Ly / dx))
+    m = Mesh(0, Lx, 0, Ly, nx, ny, jitter=0.2, seed=3)
+
+    def depth(x, y):
+        return 5.0 * (1.0 - x / 10000.0)
+
+    # Open boundary along x=0 (top to bottom); land runs CCW from (0,0) to (0,Ly)
+    open_nodes = [m.nid(0, j) for j in range(ny, -1, -1)]
+    land = [m.nid(i, 0) for i in range(nx + 1)]
+    land += [m.nid(nx, j) for j in range(1, ny + 1)]
+    land += [m.nid(i, ny) for i in range(nx - 1, -1, -1)]
+    m.write_fort14(os.path.join(outdir, "fort.14"), f"sloping_beach dx={dx}", depth,
+                   open_bnd=[open_nodes], land_bnd=[(0, land)])
+    dt = round(0.15 * dx / math.sqrt(G * 6.0), 3)
+    nsteps = round(rnday * 86400 / dt)
+    write_fort15(os.path.join(outdir, "fort.15"), "tidal sloping beach", dt, rnday, h0,
+                 nspool=max(1, round(1800 / dt)), nolica=1, nramp=1, dramp=0.25,
+                 tide=(amp, period, len(open_nodes)))
+    return dict(dt=dt, nsteps=nsteps, ne=len(m.elems), np=len(m.x))
+
+
+CASES = {"lake_at_rest": case_lake_at_rest, "bowl": case_bowl, "beach": case_beach}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cases", nargs="*", help="cases to generate (default: all)")
+    ap.add_argument("--dx", type=float, help="mesh spacing (m)")
+    ap.add_argument("--h0", type=float, help="minimum depth H0 (m)")
+    ap.add_argument("--out", help="output root (default: cases/)")
+    ap.add_argument("--list", action="store_true")
+    args = ap.parse_args()
+    if args.list:
+        print("\n".join(CASES))
+        return
+    root = args.out or os.path.join(HERE, "cases")
+    for name in args.cases or CASES:
+        kw = {}
+        if args.dx:
+            kw["dx"] = args.dx
+        if args.h0:
+            kw["h0"] = args.h0
+        sub = name if not args.dx else f"{name}_dx{args.dx:g}"
+        outdir = os.path.join(root, sub)
+        os.makedirs(outdir, exist_ok=True)
+        info = CASES[name](outdir, **kw)
+        print(f"{sub:24s} " + " ".join(f"{k}={v:.6g}" if isinstance(v, float) else f"{k}={v}"
+                                       for k, v in info.items()))
+
+
+if __name__ == "__main__":
+    main()

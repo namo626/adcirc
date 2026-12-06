@@ -14,6 +14,7 @@ MODULE DG
    public :: dbathdx, bath, srfac, sfac_elem, phi_area, negp, phi_edge
    public :: wegp, bathed, sfaced, xegp, emo_dg, efa_dg
    public :: M_inv, dbathdy, needs, nieds, dofh, pa
+   public :: mned, nedges
    public :: psi2, psi3, psi1, etiminc_dg
    public :: edgeq, nfeds, qtratio
    public :: nfedn, fluxtype, jumpX, jumpY

@@ -22,6 +22,19 @@ module dg_integration
    integer, parameter :: sz = 8
    real(sz) :: etratio, rampdg
 
+   ! Mass-balance diagnostic, enabled at run time with ADCIRC_DG_MASSCHECK=1.
+   ! Serial and forward Euler (NRK=1) only. Writes dg_mass_balance.txt.
+   logical :: mb_on = .false.
+   integer :: mb_unit
+   real(8), allocatable :: mb_edge_flux(:)
+      !! Integrated normal mass flux across each edge, oriented NEDEL(1,:) -> NEDEL(2,:) (m^3/s)
+   logical, allocatable :: mb_is_bnd(:)
+      !! True for elevation- or flux-specified boundary edges
+   real(8), allocatable :: mb_ze_old(:)
+      !! Element-mean elevation at the start of the step
+   real(8) :: mb_vol0 = 0.d0, mb_cum_inflow = 0.d0
+   logical :: jump_skip_dry = .false.  ! EXPERIMENT: ADCIRC_DG_JUMPSKIP=1
+
    public :: DG_HYDRO_TIMESTEP
 contains
 
@@ -61,6 +74,13 @@ contains
 
       if (it == 1) then
          call prep_DG()
+         call mass_check_init()
+         block
+            character(len=8) :: v
+            integer :: st
+            call get_environment_variable('ADCIRC_DG_JUMPSKIP', v, status=st)
+            jump_skip_dry = (st == 0 .and. trim(v) == '1')
+         end block
       end if
 
       TIME_A = real(IT, 8)*DTDP + STATIM*86400.d0
@@ -87,6 +107,7 @@ contains
 #endif
       call projectMomentum()
 
+      if (mb_on) call mass_check_begin()
 
 !.....Begin RK time stepper
 
@@ -202,6 +223,8 @@ contains
          end do
       end do
       call jump_EDGE_HYDRO(1)
+
+      if (mb_on) call mass_check_end(IT, real(IT, 8)*DTDP)
 
 !.....Zero out the RK stage arrays
       do KK = 2, NRK + 1
@@ -337,6 +360,7 @@ contains
 
             f_hat = numerical_flux(ZE_IN, ZE_EX, HB_IN, HB_EX, qx_ex, qy_ex, &
                              qx_ex, qy_ex, NX, NY, SFAC_IN, SFAC_EX)
+            if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*XLEN(GED)*WEGP(I, pa)*F_HAT
 
 !.....Compute the edge integral
 
@@ -393,7 +417,7 @@ contains
                EL_EX = NEDEL(2, GED)
 
 !.......If both elements on either side of edge are dry then skip
-
+               if (jump_skip_dry .and. ((wdflg(el_in) == 0) .or. (wdflg(el_ex) == 0))) cycle
 
 !.....Retrieve the components of the normal vector to the edge
 
@@ -583,6 +607,11 @@ contains
                        call MPI_ABORT(MPI_COMM_WORLD, MYPROC)
 #else
                        print *, 'ERROR: Mass violation at global edge ', ged
+                       print '(a,2i9,a,2i2,a,2es12.4,a,es12.4,a,i2)', '  el_in/el_ex', el_in, el_ex, &
+                          '  wdflg', wdflg(el_in), wdflg(el_ex), '  mass', MASS_EL_IN, MASS_EL_EX, &
+                          '  F_hat*len*dt', F_HAT*XLEN(GED)*DTDP, '  gp', I
+                       print '(a,3f12.5,a,3f12.5)', '  ze_in/ze_ex/hb at gp', ZE_IN, ZE_EX, HB_IN, &
+                          '  u,v,|e|', U_EDGE, V_EDGE, XLEN(GED)
                        stop
 #endif
 #else
@@ -639,6 +668,7 @@ contains
                               cycle
                            end if
                         end if
+                     if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*XLEN(GED)*WEGP(I, pa)*F_HAT
                      do K = 1, 3
 
                         W_IN = EDFAC_IN*EDGEQ(K, GP_IN, LED_IN, pa)
@@ -861,6 +891,7 @@ contains
 !DIR$ FORCEINLINE
                      F_hat = numerical_flux(ZE_IN, ZE_EX, HB_IN, HB_EX, U_EDGE, V_EDGE, &
                                       U_EDGE, V_EDGE, NX, NY, SFAC_IN, SFAC_EX)
+                     if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*XLEN(GED)*WEGP(I, pa)*F_HAT
 
 !.....Compute the edge integral
                      do K = 1, 3
@@ -1059,6 +1090,99 @@ contains
 
 
          end subroutine computeOceanPressure
+
+
+!------------------------------------------------------------------------------
+!     Mass-balance diagnostic
+!
+!     For each element K (A_K = area, zbar = mode-1 coefficient = element mean
+!     elevation, Phi_e = integral of F_hat.n over edge e):
+!        r_K = A_K*(zbar_K^{n+1} - zbar_K^n) + dt*sum_{e in K} s_{K,e}*Phi_e
+!     where s = +1 if K = NEDEL(1,e) (n points out of K) and -1 otherwise.
+!     r_K = 0 means each element's mass change equals its single-valued edge
+!     fluxes, i.e. local conservation. Globally:
+!        V(t) - V(0) - (cumulative net boundary inflow) = 0.
+!     Valid for forward Euler (NRK = 1), serial runs, without rain.
+!------------------------------------------------------------------------------
+         subroutine mass_check_init()
+            use DG, only: MNED
+            use mesh, only: AREAS
+            character(len=16) :: envval
+            integer :: envlen, envstat, j
+
+            call get_environment_variable('ADCIRC_DG_MASSCHECK', envval, envlen, envstat)
+            if (envstat /= 0) return
+            if (trim(envval) == '0' .or. envlen == 0) return
+#ifdef CMPI
+            if (myproc == 0) write (*, *) 'ADCIRC_DG_MASSCHECK ignored: serial runs only'
+            return
+#endif
+            if (NRK /= 1) then
+               write (*, *) 'ADCIRC_DG_MASSCHECK ignored: requires NRK = 1'
+               return
+            end if
+
+            mb_on = .true.
+            allocate (mb_edge_flux(MNED), mb_ze_old(MNE), mb_is_bnd(MNED))
+            mb_is_bnd = .false.
+            mb_is_bnd(NEEDN(1:NEEDS)) = .true.
+            mb_is_bnd(NFEDN(1:NFEDS)) = .true.
+            mb_vol0 = 0.d0
+            do j = 1, MNE
+               mb_vol0 = mb_vol0 + 0.5d0*AREAS(j)*(ZE(1, j, 1) + HB(1, j, 1))
+            end do
+            mb_cum_inflow = 0.d0
+            open (newunit=mb_unit, file='dg_mass_balance.txt', status='replace', action='write')
+            write (mb_unit, '(a)') '# it  time(s)  volume(m3)  dV=V-V0  cum_inflow  global_err=dV-inflow' // &
+               '  rel_global_err  max|r_K|/A_K(m)  sum|r_K|(m3)  n_wet'
+         end subroutine mass_check_init
+
+         subroutine mass_check_begin()
+            mb_edge_flux = 0.d0
+            mb_ze_old(1:MNE) = ZE(1, 1:MNE, 1)
+         end subroutine mass_check_begin
+
+         subroutine mass_check_end(it, time)
+            use mesh, only: AREAS
+            use DG, only: NEDGES
+            integer, intent(in) :: it
+            real(8), intent(in) :: time
+
+            integer :: j, e, k, ged
+            real(8) :: area, r, rmax, rsum, vol, inflow, dv, gerr
+            real(8), allocatable :: net_out(:)
+
+            allocate (net_out(MNE))
+            net_out = 0.d0
+            inflow = 0.d0
+            do ged = 1, NEDGES
+               if (mb_edge_flux(ged) == 0.d0) cycle
+               net_out(NEDEL(1, ged)) = net_out(NEDEL(1, ged)) + mb_edge_flux(ged)
+               if (mb_is_bnd(ged)) then
+                  inflow = inflow - mb_edge_flux(ged)
+               else
+                  net_out(NEDEL(2, ged)) = net_out(NEDEL(2, ged)) - mb_edge_flux(ged)
+               end if
+            end do
+            mb_cum_inflow = mb_cum_inflow + DTDP*inflow
+
+            rmax = 0.d0
+            rsum = 0.d0
+            vol = 0.d0
+            do j = 1, MNE
+               area = 0.5d0*AREAS(j)
+               r = area*(ZE(1, j, 1) - mb_ze_old(j)) + DTDP*net_out(j)
+               rmax = max(rmax, abs(r)/area)
+               rsum = rsum + abs(r)
+               vol = vol + area*(ZE(1, j, 1) + HB(1, j, 1))
+            end do
+            dv = vol - mb_vol0
+            gerr = dv - mb_cum_inflow
+            write (mb_unit, '(i10,1x,es16.8,1x,es22.14,6(1x,es13.5),1x,i9)') it, time, vol, dv, &
+               mb_cum_inflow, gerr, gerr/mb_vol0, rmax, rsum, count(WDFLG(1:MNE) == 1)
+            if (mod(it, 100) == 0) flush (mb_unit)
+            deallocate (net_out)
+         end subroutine mass_check_end
 
          subroutine adjust_depth()
             use global, only: NOFF, nodecode, uu1, vv1
