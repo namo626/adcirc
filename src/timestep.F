@@ -1078,6 +1078,11 @@ C...  Compute new water surface elevation
 
 !JLW: adding subgrid
       IF(level0)THEN
+         IF (DG_CONT) THEN
+            call terminate(exit_code=ADCIRC_EXIT_FAILURE,
+     &         message="Subgrid is not supported with DG continuity "
+     &                //"(IM ending in 4-6)")
+         ENDIF
 #ifdef ADCNETCDF
          !JLW: update vertex arrays
          call getVertLookup()

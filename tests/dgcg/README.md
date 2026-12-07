@@ -1,0 +1,329 @@
+# DG-CG test cases
+
+Small serial cases for the DG-continuity / CG-momentum scheme (`IM=4`). They
+focus on wetting/drying and local mass balance. Matching GWCE results is not a
+goal here.
+
+## Quick start
+
+```bash
+cmake --build build                      # from the repo root
+python3 tests/dgcg/gen_cases.py          # writes cases/{lake_at_rest,bowl,beach,beach_fric,annulus}
+tests/dgcg/run_case.sh lake_at_rest      # runs in tests/dgcg/runs/lake_at_rest
+ADCIRC_DG_JUMPALL=1 tests/dgcg/run_case.sh lake_at_rest    # old jump-term behaviour, see below
+python3 tests/dgcg/analyze.py tests/dgcg/runs/bowl          # re-analyze a run
+tests/dgcg/run_case_mpi.sh 4 bowl        # adcprep + padcirc on 4 ranks, in runs/bowl_np4
+python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4   # serial vs parallel
+```
+
+Parallel runs need `padcirc` and `adcprep` (`cmake -B build -DBUILD_PADCIRC=ON
+-DBUILD_ADCPREP=ON`). `MPIRUN="mpirun --oversubscribe"` passes options to mpirun.
+`compare_runs.py` reports the max difference of the global fort.63/fort.64, the
+first record above `--tol`, wet/dry mismatches, and whether the worst node is on
+a subdomain boundary.
+
+`gen_cases.py CASE --dx DX` writes a different resolution to `cases/CASE_dxDX`
+(used for the bowl and annulus convergence runs). Generated cases and `runs/` are
+git-ignored. `quarterannular` and `shinnecock` are committed because they come
+from [adcirc-testsuite](https://github.com/adcirc/adcirc-testsuite).
+
+## Cases
+
+| Case | Source | Tests | Friction |
+|---|---|---|---|
+| `quarterannular` | testsuite `adcirc_quarterannular-2d`, `IM` 0→4 | fully wet nonlinear baseline, tidal elevation boundary | quadratic, Cd 0.0025 (`NOLIBF=1`, as in the suite) |
+| `annulus` | generated (Lynch & Gray quarter annulus, same geometry as the suite) | accuracy of a tidal elevation boundary against the exact linear solution; convergence in dx (`--dx 15240` = suite mesh) | linear, τ = 1e-4 s⁻¹ |
+| `lake_at_rest` | generated (Bunya et al. 2009 §4.1) | well-balancing at wet/dry fronts: closed basin, ζ=0, emerged Gaussian island and dry beach. Exact solution: u=0, ζ=0 | none |
+| `bowl` | generated (Bunya et al. 2009 §4.5, Thacker) | moving shoreline with an analytical solution; convergence in dx | none |
+| `beach` | generated | tide running up a planar 1:2000 beach from an elevation boundary; mass balance with boundary fluxes | none |
+| `beach_fric` | generated | `beach` with quadratic friction, Cd = 0.0025 (the realistic version; `beach` is the frictionless stress test) | quadratic 0.0025 |
+| `shinnecock` | testsuite `adcirc_shinnecock_inlet` | real mesh with tidal flats | hybrid nonlinear (as in the suite) |
+
+Changes to `shinnecock` relative to the suite: `IM=4`, `NTIP=0` and `NTIF=0`
+(the DG path has no tidal potential term), `NRAMP=1` with `DRAMP=0.5`,
+hot-start output off, and `DT` 3.0→0.5 s. The smallest inlet element has
+h/c ≈ 2.3 s, so the suite's 3 s step is far above the explicit P1 DG limit;
+it blows up within 200 s.
+
+## Web monitor
+
+`monitor.py` serves a read-only page for watching runs from any machine on
+the LAN. It needs numpy and matplotlib (the `~/venvs/adcirc` venv):
+
+```bash
+~/venvs/adcirc/bin/python tests/dgcg/monitor.py      # prints the local and LAN URLs
+# options: --runs DIR [DIR ...] (default tests/dgcg/runs)  --port 8000  --host 0.0.0.0
+```
+
+It lists every directory with a `fort.14` up to two levels below each
+`--runs` root. For the selected run it shows:
+
+- state (running / finished / aborted / stopped), progress, wall time and ETA,
+  taken from `log.txt` and the running `adcirc` process;
+- mass-balance plots from `dg_mass_balance.txt`;
+- elevation, speed (optionally with arrows), total depth, bathymetry and, for
+  the bowl, the error against the exact solution, for each `fort.63`/`fort.64`
+  snapshot. Dry areas are grey. Drag on the plot to zoom;
+- the tail of `log.txt`.
+
+The page refreshes every 3 s while the run is going (every 10 s otherwise).
+The server binds to all interfaces and has no login, so use it only on a
+trusted network. It never writes files or starts processes. If another machine
+can't connect, open the port in the firewall:
+`sudo ufw allow from 192.168.8.0/24 to any port 8000 proto tcp`.
+
+## Diagnostics
+
+The following environment variables are read at the first time step
+(`dg_integration.F90`):
+
+- `ADCIRC_DG_MASSCHECK=1` writes `dg_mass_balance.txt`, one row per step. It
+  needs `NRK=1` and no rain. Under MPI, rank 0 writes it: `r_K` is evaluated for
+  the elements each rank owns (`RESELEM`, from DG.18), and the totals are
+  reduced across ranks, so the file has the same meaning as in serial.
+  - Local residual per element:
+    `r_K = A_K (ζ̄_K^{n+1} − ζ̄_K^n) + Δt Σ_{e∈∂K} ±Φ_e`.
+    Here `Φ_e = ∫_e F̂·n ds` is computed once per edge from the same `F̂` the
+    solver uses, so `r_K = 0` means each element's mass change equals its
+    single-valued edge fluxes. Any change to mode 1 from the positive-depth
+    operator or the limiter shows up here.
+  - Global: `V(t) − V(0) − ∫ (net boundary inflow) dt`.
+  - Columns: `it time V dV cum_inflow global_err rel_global_err max|r_K|/A_K sum|r_K| n_wet`.
+- `ADCIRC_DG_JUMPALL=1` restores the original eq. (4) jump term, summed over
+  every interior edge. By default, edges with a dry neighbour are skipped
+  (this used to be the opt-in `ADCIRC_DG_JUMPSKIP=1`). Momentum is assembled
+  over wet elements only, and `TotalArea` is the wet area, so the consistent
+  weak form keeps only the jumps on edges inside the wet region. With the old
+  edge set, jump forcing from dry elements is divided by the wet area alone,
+  which drives the front instability.
+- `ADCIRC_DG_AREACHECK=1` writes `dg_area_check.txt` (serial only), one row per
+  step. Columns: `it time n_undivided n_mismatch max|u| node TotalArea(node)
+  wetArea(node) nodecode(node) n_wet_elem n_elem`. `n_mismatch` counts the
+  nodes whose wet area changed during the step's DG update. `max|u|` is taken
+  from the previous momentum solve.
+- `ADCIRC_DG_OCEANP=exact|dg|bjump` (**experimental**) sets how the momentum
+  pressure gradient treats elevation-specified boundary nodes (`ocean_p_mode`
+  in `dg.F90`):
+  - `exact` (default, the original): the element gradient uses the specified
+    elevation at boundary vertices.
+  - `dg`: DG vertex values with no boundary term. This is inconsistent; see
+    the annulus results below.
+  - `bjump`: DG vertex values plus a boundary jump −g⟨ζ_h − ζ_bc, w·n⟩ on
+    ocean edges, i.e. eq. (4) with ζ_bc as the exterior trace.
+- `ADCIRC_DG_OCEANCHECK=1` writes `dg_ocean_check.txt` (serial). Each row gives
+  the max and rms of |ζ_DG − ζ_bc| over ocean-edge vertices of wet elements at
+  t^{n+1}, and where the max is.
+- `ADCIRC_DG_OBNOADV=1` (**experimental**) drops momentum advection in elements
+  that touch an elevation-specified boundary node.
+- `ADCIRC_DG_ADVUPWIND=off|ob|all` upwinds momentum advection at
+  elevation-specified boundary nodes (`ob`, **default**) or at every node
+  (`all`, experimental); `off` restores the central term everywhere. At such a
+  node i the central lumped term (area average of (ū·∇u)_K) is replaced by the
+  average of (u_i·∇u)_K weighted by A_K·max(0, −cos(u_i, x_cK − x_i)), so only
+  upstream elements count; with none (inflow) advection is zero. See "Open-
+  boundary upwinding" below.
+
+- `ADCIRC_DG_FRONTNOADV=1` (**experimental**, not recommended) drops momentum
+  advection in front elements, i.e. elements with a node that also belongs to
+  a dry element.
+- `ADCIRC_DG_LIMSKIPFRONT=1` (**experimental**): the slope limiter leaves
+  front elements (elements with a node that also belongs to a dry element)
+  unlimited.
+- `ADCIRC_DG_LIMNOFLAT=tol` (default 0.1; `tol <= 0` turns it off). In front
+  elements (a vertex belongs to both wet and dry elements, from the current
+  `NOFF`), if limiting would cut the max vertex deviation below `tol` times the
+  unlimited one, the element keeps its unlimited slope.
+  `ADCIRC_DG_LIMNOFLAT_KEEP=0` instead keeps `tol` times the unlimited slope (a
+  floor); this was tested and does not fix the spikes.
+- `ADCIRC_DG_LIMWETONLY=1` (**experimental**, not recommended): the limiter's
+  vertex bounds use only wet neighbour elements.
+- `ADCIRC_DG_TRACENODE=N` prints to stdout, every step, the advection,
+  pressure and jump contributions to node N's momentum update, its velocity,
+  and the depths and wet flags of its elements (lines starting with `TRACE`).
+
+Always on: if any element's elevation modes become NaN after the positive-depth
+operator, the flux update or the limiter, the run stops and reports the step,
+the element and its state.
+
+Flag conventions: linear vs. nonlinear DG continuity follows `NOLIFA`.
+`NOLIFA=0` uses the still-water depth in the flux and wave speed; this needs
+DP > 0 everywhere, and the run stops otherwise. `NOLICA=0` turns off momentum
+advection. DG-SWEM keyed the linear switch on `NOLICAT`, which made
+`NOLICA=NOLICAT=0` produce NaNs on meshes with dry land.
+
+## Parallel runs (2026-12-06, branch `claude-dgcg-mpi`)
+
+Every case run on 2, 3 and 4 ranks against serial (`compare_runs.py`):
+
+| Case | Result on 2 / 3 / 4 ranks |
+|---|---|
+| lake_at_rest, beach, beach_fric, quarterannular | bitwise identical to serial |
+| annulus | bitwise on 2 and 4; 3e-9 on 3 |
+| Shinnecock | identical to the output precision (1e-11) |
+| bowl | 5e-8 m in ζ on all three, same nodes: a serial-vs-padcirc difference, not a partition effect |
+
+No wet/dry mismatches; global mass error ≤ 7e-15 everywhere. Two adcprep bugs
+were fixed to get there:
+
+- Elements whose three vertices lie in three different subdomains were computed
+  independently by all three, and the copies drifted apart: on 4 ranks the global
+  mass error grew to 1e-8 (quarterannular) with local residuals at round-off, and
+  the solution diverged from serial starting at subdomain-boundary nodes. Now the
+  lowest-numbered of the three computes the element and the other two receive it
+  (`decomp.F`, STEP 9-DG-1/9-DG-3). Ghost copies added by STEP 5-DG-6 are received
+  from that same rank. Why the independent copies diverged was not pinned down.
+- The element ownership list in DG.18 (`PREPDG18`) left elements with two vertices
+  in one subdomain and one in another unowned (182 of 12800 on the 2-rank bowl),
+  and claimed three-way elements in all three. It now matches the halo exchange,
+  and adcprep warns if the owned total differs from the element count. Only the
+  mass check uses this list.
+
+## Open-boundary upwinding (2026-12-06, branch `claude-dgcg-obupwind`)
+
+With the front limiter fix in place, the frictionless beach failed at the open
+boundary (node 214, x = 0) at 22.4 h. The lumped central advection term at an
+open-boundary node only sees elements on the interior side, and at inflow it
+extrapolates interior gradients outward. `ADCIRC_DG_ADVUPWIND` replaces it
+with a one-sided upstream estimate (first order, consistent; see Diagnostics).
+
+| Case | off | `ob` (default) | `all` |
+|---|---|---|---|
+| beach (frictionless) | fails at 22.4 h, node 214 | **finishes 48 h**, max \|u\| 1.84, 0 steps > 2 m/s | finishes, 0.88 |
+| beach_fric | 0.34 | 0.34 (identical) | |
+| Shinnecock | 2.42, 76272 steps > 2 m/s | 2.37, 50389 | 2.02, 4249 |
+| bowl (no open boundary) | ζ L2 at τ 1.68e-2, max \|u\| 4.19 | bitwise identical | ζ L2 at τ 3.23e-2, max \|u\| 2.19 |
+| lake_at_rest | at rest | | at rest (7.7e-17) |
+| annulus (linear, no advection) | | bitwise identical | |
+| quarterannular (nonlinear) | | max change 2.6 mm in ζ (0.4% of max), 0.57 mm/s in u | |
+
+Mass is conserved to round-off in all of these. `all` damps the shoreline
+velocities but roughly doubles the bowl elevation error and slows wetting
+(first-order upwind diffusion), so `ob` is the useful setting and is now the
+default (`ADCIRC_DG_ADVUPWIND=off` restores the central term). The upstream
+direction is measured in true distances (X/Y offsets divided by the CPP scale
+factors used for the gradients) but is not adjusted for periodic boundaries or
+condensed nodes.
+
+## Front velocity spikes (2026-12-06, branch `claude-dgcg-front`)
+
+On the frictionless beach with `ADCIRC_DG_OBNOADV=1`, front nodes on the land
+boundary showed velocity spikes of up to 9.7 m/s (671 steps above 2 m/s).
+Tracing node 476 showed what happens:
+1. In its only wet element (the other is dry), the slope limiter makes the
+   surface exactly flat, so the pressure gradient is zero.
+2. The dry-edge jump is skipped, so the only force left is the central
+   Galerkin advection term with forward Euler.
+3. At a draining node in 1–3 cm of water, that term amplifies itself
+   (like −U²/600) until the node dries.
+
+| run (2 days) | max \|u\| | steps with \|u\| > 2 m/s | notes |
+|---|---|---|---|
+| beach, `OBNOADV=1` | 9.7 | 671 | |
+| beach, `OBNOADV=1` + `FRONTNOADV=1` | 1.3 | 0 | |
+| beach, `FRONTNOADV=1` only | — | — | fails at 11.2 h at the open boundary (x=0) |
+| `beach_fric` (Cd 0.0025), with or without `OBNOADV` | 0.33 | 0 | runs 2 days; no open-boundary failure either |
+
+`FRONTNOADV` roughly doubles the bowl error once the water floods back (L2 at
+τ 3.2e-2 vs 1.7e-2, and fewer wet nodes than exact), because the flooding
+front really carries momentum. Bottom friction, which is applied implicitly,
+removes both the front spikes and the open-boundary instability. Both appear
+only in frictionless runs.
+
+Limiter variants (frictionless beach with `OBNOADV=1`; bowl ζ L2 at 0.75τ / τ / 1.5τ / 1.88τ):
+
+| variant | beach max \|u\|, steps > 2 m/s | lake at rest | bowl |
+|---|---|---|---|
+| current limiter | 9.7, 671 | at rest | 2.3e-2 / 1.7e-2 / 5.0e-2 / 2.4e-2 |
+| `LIMSKIPFRONT=1` | 1.2, 0 | at rest | 3.2e-2 / 1.9e-2 / 5.3e-2 / 2.7e-2 |
+| `LIMWETONLY=1` | 14.1, 634 | at rest | fails after τ/2 |
+
+With `LIMSKIPFRONT=1`, Shinnecock (2 days, max \|u\| 2.35 m/s vs 2.54 m/s)
+and `beach_fric` (0.35 vs 0.33 m/s) are essentially unchanged.
+
+Narrower rule: front elements keep their unlimited slope only when the limiter
+would nearly flatten them (`LIMNOFLAT`, now the default with tol = 0.1):
+
+| variant | beach max \|u\|, steps > 2 m/s | lake at rest | bowl |
+|---|---|---|---|
+| **`LIMNOFLAT=0.1` (default)** | 1.5, 0 | at rest | 2.35e-2 / 1.68e-2 / 4.97e-2 / 2.38e-2 |
+| `LIMNOFLAT=0.3` | 1.4, 0 | | 2.34e-2 / 1.70e-2 / 4.96e-2 / 2.39e-2 |
+| `LIMNOFLAT=0.01` | 3.4, 60 | at rest | unchanged |
+| floor (`LIMNOFLAT_KEEP=0`), tol 0.1 or 0.3 | 10–11, 610–668 | at rest | unchanged |
+
+So the rule keeps bowl accuracy and removes the spikes, but only when the full
+unlimited slope is kept. Even 30% of it does not give enough pressure
+response. Shinnecock and `beach_fric` are essentially unchanged. With the
+default settings, the frictionless beach now fails at the open boundary after
+22.5 h instead of 11 h. A reviewer noted one risk: the elements that keep their
+full slope are the ones the limiter would cut hardest, and nothing bounds
+their upper-side overshoots (`positive_depth` only bounds depth from below). It
+has not shown up in any test so far.
+
+## Ocean boundary (2026-12-06, branch `claude-dgcg-oceanbc`)
+
+Quarter annulus (`annulus`, 1 cm M2, linear) against the exact solution. M2
+amplitude errors are fitted over the last cycle: ζ relative to the forcing
+amplitude, u_r relative to max |U|. Each step halves dx (15240 → 1905 m):
+
+| `ADCIRC_DG_OCEANP` | ζ rms (interior nodes) | u_r rms | u_r max |
+|---|---|---|---|
+| `exact` (default) | 4.3e-2, 1.2e-2, 2.7e-3, 6.5e-4 (order ≈ 2) | 4.2e-2, 1.6e-2, 5.6e-3, 2.1e-3 (≈ 1.4) | 1.2e-1 → 1.6e-2 |
+| `dg` | 0.89 → 0.83, **does not converge** | 0.49 → 0.48 | 0.69 |
+| `bjump` | 5.0e-2, 1.8e-2, 6.6e-3, 2.6e-3 (≈ 1.4) | 3.0e-2, 1.1e-2, 3.7e-3, 1.4e-3 (≈ 1.5) | 8.4e-2 → 4.7e-3 |
+
+Without a boundary term (`dg`), the momentum equation sees no boundary
+pressure at all. This matches the long-standing observation that DG
+elevations alone give wrong momentum gradients at ocean boundaries. `bjump` is
+the consistent weak imposition: it gives the best velocities and the smallest
+|ζ_DG − ζ_bc|, but its elevation converges at a lower order than `exact`.
+
+The beach's 11 h failure comes from momentum advection at the open boundary,
+not from the boundary pressure:
+
+| beach, 2 days | `exact` | `bjump` |
+|---|---|---|
+| default | fails at 11.0 h (node 72, x=0, 2 elements; large along-boundary velocity) | fails at 11.5 h |
+| default, dt/2 | fails at 11.0 h | |
+| `NOLICA=0` (no advection) | finishes; max \|u\| 1.5 m/s | finishes; 1.6 m/s |
+| `ADCIRC_DG_OBNOADV=1` | finishes; max \|u\| 9.7 m/s (brief spike at a 1-of-2-wet land-boundary front node, ~33 h) | finishes; 17.9 m/s (same kind of spike) |
+
+## Shoreline fixes (2026-12-06, branch `claude-dgcg-shoreline`)
+
+Two changes on this branch. First, the lumped momentum areas `TotalArea` and `MJU` are recomputed every step
+from `NOFF` (`momentum_area` in `dg_integration.F90`). Before this, `DG_CONT`
+bypassed `computeWettingAndDrying`, so they kept their start-up values:
+- A node that was dry at t=0 had `TotalArea = 0`. `Mom_Eqs_New_NC` then
+  skipped the division by area, so the node's velocity update was too large
+  by a factor of about the area itself. This is what killed the beach at its
+  first run-up.
+- A node that had since dried kept its larger start-up area. That
+  artificially damped the front instability that the dry-edge jump skip cures.
+
+Second, jump terms on edges with a dry neighbour are skipped by default (see
+`ADCIRC_DG_JUMPALL` above). Subgrid runs with `DG_CONT` now abort at the first
+step, because `computeWettingAndDrying` would overwrite `NOFF` and the areas.
+
+| Case | Before the area fix | Area fix + `JUMPALL=1` | **Current default** (area fix + dry-edge jump skip) |
+|---|---|---|---|
+| quarterannular | runs; mass error ~1e-16 | (not run) | runs; mass error ~1e-15 |
+| lake_at_rest | **unstable**: \|u\| grows exponentially from round-off at island shoreline nodes (3e-13 → 4e-10 → 2e-6 m/s at t = 20, 40, 60 min) | identical (no wetting or drying) | at rest to round-off: max \|u\| 2e-17 m/s, max \|ζ\| 2e-19 m |
+| bowl (dx=100) | runs 2 periods; ζ L2 at τ 2.1e-2, at 1.5τ 7.1e-2 | **fails** at 0.99τ: \|u\| grows ~7 %/step at a front node with 2 of 4 elements wet | runs 2 periods; ζ L2 at τ 1.7e-2, at 1.5τ 5.0e-2; wet region closer to exact while wetting |
+| beach | **fails** at the first run-up (t≈2450 s): a newly wet node with `TotalArea = 0` jumps to 23 m/s | **fails** at t≈28000 s (7.8 h), at a partially wet front node | **fails** at t≈39800 s (11 h), at open-boundary node 72 (x=0) between two wet elements, ζ≈3.4 m against a 1 m tide |
+| shinnecock (dt=0.5 s) | **fails** at t≈3750 s (≈1 h), ≈43 m/s at a wet/dry edge; with JUMPSKIP at t≈24300 s (6.8 h) | (not run) | **finishes** the full 2 days; max \|u\| at the end 0.78 m/s; mass error ≲1.3e-14 |
+
+In every run, including the ones that blew up, local and global mass balance
+held to round-off up to the abort: max |r_K|/A_K ≲ 2e-15 m and relative global
+error ≲ 2e-14.
+
+Bowl ζ L2 error (before the area fix, default mode) at selected times:
+
+| dx (m) | t = τ/8 | τ/4 | τ/2 | 3τ/4 | τ |
+|---|---|---|---|---|---|
+| 200 | 1.4e-2 | 1.8e-2 | 3.9e-2 | 4.7e-2 | 4.0e-2 |
+| 100 | 5.6e-3 | 5.4e-3 | 1.5e-2 | 2.9e-2 | 2.1e-2 |
+| 50  | 2.0e-3 | 2.4e-3 | 6.9e-3 | 2.4e-2 | 1.8e-2 |
+
+The rate is about 1.2–1.5 up to τ/2, where the water drains toward the centre.
+It falls to about 0.2 from 100→50 m once the shoreline moves back out (3τ/4, τ).
+During that phase the numerical wet region lags the exact one (e.g. 8457 vs
+9540 wet nodes at 3τ/4, dx=50).

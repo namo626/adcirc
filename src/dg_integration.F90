@@ -9,7 +9,9 @@ module dg_integration
                  v_modal, niedn, phi_corner, efa_dg, emo_dg, nfeds, pa, dofh, needs, edgeq, xegp, wegp, &
                  m_inv, phi_edge, phi_area, xfac, yfac, bathed, sfaced, negp, bath, srfac, ncele, nagp, &
                  bath, dbathdx, dbathdy, sfac_elem, nrk, leq, nieds, nleq, prep_DG, &
-                 nodal_to_modal, modal_to_nodal, ze_nodal, dg_basis
+                 nodal_to_modal, modal_to_nodal, ze_nodal, dg_basis, ocean_p_mode, &
+                 ob_noadv, trace_node, front_noadv, front_node, adv_upwind, lim_skip_front, lim_wet_only, &
+                 lim_noflat_tol, lim_noflat_keep
    use ADC_CONSTANTS, only: G
 #ifdef CMPI
    use mpi_f08, only: MPI_Send, MPI_INTEGER, MPI_Barrier, MPI_Abort, MPI_Finalize, &
@@ -21,6 +23,37 @@ module dg_integration
    private
    integer, parameter :: sz = 8
    real(sz) :: etratio, rampdg
+
+   ! Mass-balance diagnostic, enabled at run time with ADCIRC_DG_MASSCHECK=1.
+   ! Forward Euler (NRK=1) only. Writes dg_mass_balance.txt (rank 0 under MPI;
+   ! sums over owned elements, reduced across ranks).
+   logical :: mb_on = .false.
+   integer :: mb_unit
+   real(8), allocatable :: mb_edge_flux(:)
+      !! Integrated normal mass flux across each edge, oriented NEDEL(1,:) -> NEDEL(2,:) (m^3/s)
+   logical, allocatable :: mb_is_bnd(:)
+      !! True for elevation- or flux-specified boundary edges
+   real(8), allocatable :: mb_ze_old(:)
+      !! Element-mean elevation at the start of the step
+   real(8) :: mb_vol0 = 0.d0, mb_cum_inflow = 0.d0
+   ! Pressure-jump edges, eq. (4). Momentum is assembled over wet elements only
+   ! (NCELE = NOFF, TotalArea = wet area), so the consistent jump term uses only
+   ! edges interior to the wet region: edges with a dry neighbour are skipped.
+   ! ADCIRC_DG_JUMPALL=1 restores the original behaviour (all interior edges).
+   logical :: jump_skip_dry = .true.
+
+   ! Lumped momentum area. With DG_CONT, wetdry.F (which normally updates TotalArea
+   ! and MJU) is bypassed, so momentum_area recomputes both every step from NOFF,
+   ! matching the elements Mom_Eqs_New_NC assembles (NCELE = NOFF).
+   ! ADCIRC_DG_AREACHECK=1 logs how much they changed to dg_area_check.txt (serial).
+   logical :: area_check_on = .false.
+   integer :: area_unit
+
+   ! Ocean-boundary pressure (EXPERIMENT, see ocean_p_mode in dg.F90).
+   ! ADCIRC_DG_OCEANP=exact|dg|bjump; ADCIRC_DG_OCEANCHECK=1 logs the mismatch
+   ! between DG vertex elevations and the specified elevation to dg_ocean_check.txt.
+   logical :: ocean_check_on = .false.
+   integer :: ocean_unit
 
    public :: DG_HYDRO_TIMESTEP
 contains
@@ -61,6 +94,76 @@ contains
 
       if (it == 1) then
          call prep_DG()
+         call mass_check_init()
+         block
+            character(len=8) :: v
+            integer :: st
+            call get_environment_variable('ADCIRC_DG_JUMPALL', v, status=st)
+            jump_skip_dry = .not. (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_AREACHECK', v, status=st)
+            area_check_on = (st == 0 .and. trim(v) == '1')
+#ifdef CMPI
+            area_check_on = .false.
+#endif
+            call get_environment_variable('ADCIRC_DG_OCEANP', v, status=st)
+            if (st == 0) then
+               select case (trim(v))
+               case ('exact')
+                  ocean_p_mode = 0
+               case ('dg')
+                  ocean_p_mode = 1
+               case ('bjump')
+                  ocean_p_mode = 2
+               case default
+                  write (*, *) 'ERROR: ADCIRC_DG_OCEANP must be exact, dg or bjump, got ', trim(v)
+                  stop
+               end select
+            end if
+            call get_environment_variable('ADCIRC_DG_TRACENODE', v, status=st)
+            if (st == 0) read (v, *) trace_node
+            call get_environment_variable('ADCIRC_DG_FRONTNOADV', v, status=st)
+            front_noadv = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_LIMSKIPFRONT', v, status=st)
+            lim_skip_front = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_LIMWETONLY', v, status=st)
+            lim_wet_only = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_LIMNOFLAT', v, status=st)
+            if (st == 0 .and. len_trim(v) > 0) read (v, *) lim_noflat_tol
+            call get_environment_variable('ADCIRC_DG_LIMNOFLAT_KEEP', v, status=st)
+            if (st == 0) lim_noflat_keep = (trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_ADVUPWIND', v, status=st)
+            if (st == 0 .and. len_trim(v) > 0) then
+               select case (trim(v))
+               case ('0', 'off')
+                  adv_upwind = 0
+               case ('ob')
+                  adv_upwind = 1
+               case ('all')
+                  adv_upwind = 2
+               case default
+                  write (*, *) 'ERROR: ADCIRC_DG_ADVUPWIND must be off, ob or all, got ', trim(v)
+                  stop
+               end select
+            end if
+            call get_environment_variable('ADCIRC_DG_OBNOADV', v, status=st)
+            ob_noadv = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_OCEANCHECK', v, status=st)
+            ocean_check_on = (st == 0 .and. trim(v) == '1')
+#ifdef CMPI
+            ocean_check_on = .false.
+#endif
+            if (ocean_check_on) then
+               open (newunit=ocean_unit, file='dg_ocean_check.txt', status='replace', action='write')
+               write (ocean_unit, '(a,i2)') '# ocean_p_mode ', ocean_p_mode
+               write (ocean_unit, '(a)') '# it time(s) max|zeta_dg-zeta_bc| rms|zeta_dg-zeta_bc| '// &
+                  'node_of_max zeta_dg(node) zeta_bc(node)  (over ocean-edge vertices of wet elements, t^{n+1})'
+            end if
+            if (area_check_on) then
+               open (newunit=area_unit, file='dg_area_check.txt', status='replace', action='write')
+               write (area_unit, '(a)') '# it time(s) n_undivided n_mismatch max|u| node_maxu '// &
+                  'TotalArea(node) wetArea(node) nodecode(node) n_wet_elem_of_node n_elem_of_node'
+            end if
+         end block
       end if
 
       TIME_A = real(IT, 8)*DTDP + STATIM*86400.d0
@@ -87,12 +190,14 @@ contains
 #endif
       call projectMomentum()
 
+      if (mb_on) call mass_check_begin()
 
 !.....Begin RK time stepper
 
       do IRK = 1, NRK
 
          call positive_depth(it, irk)
+         call nan_check(it, irk, irk, 'positive_depth')
 #ifndef NDEBUG
       call check_bathy(IT, irk)
       call check_element_depth(IT, irk)
@@ -186,8 +291,10 @@ contains
 #ifdef CMPI
          call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
 #endif
+         call nan_check(it, irk, irk + 1, 'flux update')
 
          call slopelimiter(IRK)
+         call nan_check(it, irk, irk + 1, 'slope limiter')
 
 #ifdef CMPI
          call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
@@ -202,6 +309,8 @@ contains
          end do
       end do
       call jump_EDGE_HYDRO(1)
+
+      if (mb_on) call mass_check_end(IT, real(IT, 8)*DTDP)
 
 !.....Zero out the RK stage arrays
       do KK = 2, NRK + 1
@@ -223,8 +332,178 @@ contains
 
       call modal_to_nodal(ze(:,:,1), ze_nodal(:,:,2))
       call computeOceanPressure(timeh, .false.)
+      if (ocean_p_mode == 2 .or. ocean_check_on) call ocean_pressure_jump(IT, real(IT, 8)*DTDP)
+
+      call momentum_area(IT, real(IT, 8)*DTDP)
+      if (trace_node > 0) then
+         do j = 1, MNE
+            do k = 1, 3
+               if (NM(j, k) /= trace_node) cycle
+               write (*, '(a,i8,i7,i2,a,es11.3,a,3es11.3)') ' TRACE dg it,el,noff', it, j, noff(j), &
+                  '  H(node)', ze_nodal(k, j, 2) + DP(trace_node), '  H(vertices)', &
+                  (ze_nodal(i, j, 2) + DP(NM(j, i)), i = 1, 3)
+            end do
+         end do
+      end if
 
    end subroutine DG_HYDRO_TIMESTEP
+
+   subroutine nan_check(it, irk, stage, where)
+      !! Abort with the state of the first element whose elevation modes in
+      !! ZE(:,:,stage) are NaN, naming the step that produced them.
+      use mesh, only: DP
+      implicit none
+      integer, intent(in) :: it, irk, stage
+      character(*), intent(in) :: where
+      integer :: j, k, n
+      do j = 1, MNE
+         if (.not. any(isnan(ZE(1:DOFH, j, stage)))) cycle
+         write (*, '(a,i8,a,i2,3a,i8)') ' ERROR: NaN elevation at step', it, ' stage', irk, &
+            ' after ', where, ', element', j
+         write (*, '(a,i2,a,3es13.5)') '  wdflg', wdflg(j), '  ZE(:,stage)', ZE(1:3, j, stage)
+         write (*, '(a,3es13.5)') '  ZE(:,irk) at stage start', ZE(1:3, j, irk)
+         do k = 1, 3
+            n = NM(j, k)
+            write (*, '(a,i8,a,es12.4,a,2es12.4,a,es12.4)') '  node', n, '  dp', DP(n), &
+               '  u,v', uu1(n), vv1(n), '  ze_nodal(old)', ze_nodal(k, j, 1)
+         end do
+#ifdef CMPI
+         call MPI_ABORT(MPI_COMM_WORLD, MYPROC)
+#else
+         stop
+#endif
+      end do
+   end subroutine nan_check
+
+   subroutine ocean_pressure_jump(it, t)
+      !! For ocean_p_mode == 2, add the boundary analogue of the eq. (4) jump term
+      !! on elevation-specified edges, with zeta_bc as the exterior trace:
+      !!   jumpX/Y(node) += n * int_e phi_node (zeta_h - zeta_bc) ds.
+      !! Both traces are linear along the edge, so with vertex differences d1, d2
+      !! the integrals are L*(2 d1 + d2)/6 and L*(d1 + 2 d2)/6 (what the 3-point
+      !! Gauss rule in jump_EDGE_HYDRO gives). Must run after computeOceanPressure
+      !! (ETA2 at ocean nodes = specified elevation at t^{n+1}) and after
+      !! ze_nodal(:,:,2) is updated. Optionally logs the vertex mismatch.
+      use global, only: ETA2
+      use DG, only: jumpX, jumpY
+      implicit none
+      integer, intent(in) :: it
+      real(8), intent(in) :: t
+      integer :: L, GED, el, n1, n2, k1, k2, imax, nsamp
+      real(8) :: d1, d2, nx, ny, elen, dmax, ssq, zdg_max, zbc_max
+
+      dmax = -1.d0
+      ssq = 0.d0
+      nsamp = 0
+      imax = 0
+      zdg_max = 0.d0
+      zbc_max = 0.d0
+      do L = 1, NEEDS
+         GED = NEEDN(L)
+         el = NEDEL(1, GED)
+         if (WDFLG(el) /= 1) cycle
+         n1 = NEDNO(1, GED)
+         n2 = NEDNO(2, GED)
+         k1 = findloc(NM(el, :), n1, dim=1)
+         k2 = findloc(NM(el, :), n2, dim=1)
+         d1 = ze_nodal(k1, el, 2) - ETA2(n1)
+         d2 = ze_nodal(k2, el, 2) - ETA2(n2)
+         if (ocean_p_mode == 2) then
+            nx = COSNX(GED)
+            ny = SINNX(GED)
+            elen = XLEN(GED)
+            jumpX(n1) = jumpX(n1) + nx*elen*(2.d0*d1 + d2)/6.d0
+            jumpX(n2) = jumpX(n2) + nx*elen*(d1 + 2.d0*d2)/6.d0
+            jumpY(n1) = jumpY(n1) + ny*elen*(2.d0*d1 + d2)/6.d0
+            jumpY(n2) = jumpY(n2) + ny*elen*(d1 + 2.d0*d2)/6.d0
+         end if
+         if (ocean_check_on) then
+            ssq = ssq + d1*d1 + d2*d2
+            nsamp = nsamp + 2
+            if (abs(d1) > dmax) then
+               dmax = abs(d1); imax = n1
+               zdg_max = ze_nodal(k1, el, 2); zbc_max = ETA2(n1)
+            end if
+            if (abs(d2) > dmax) then
+               dmax = abs(d2); imax = n2
+               zdg_max = ze_nodal(k2, el, 2); zbc_max = ETA2(n2)
+            end if
+         end if
+      end do
+      if (ocean_check_on .and. nsamp > 0) then
+         write (ocean_unit, '(i8,1x,es14.6,2(1x,es12.4),1x,i7,2(1x,es13.5))') &
+            it, t, dmax, sqrt(ssq/nsamp), imax, zdg_max, zbc_max
+         if (mod(it, 100) == 0) flush (ocean_unit)
+      end if
+   end subroutine ocean_pressure_jump
+
+   subroutine momentum_area(it, t)
+      !! Set TotalArea and MJU (used to normalize the lumped CG momentum load
+      !! vector) from the elements Mom_Eqs_New_NC actually assembles (NCELE = NOFF).
+      !! This is what totalAreaCalc/wetdry.F do for the GWCE path. With
+      !! ADCIRC_DG_AREACHECK=1, first log how far the old values were off.
+      use mesh, only: TotalArea, MJU, areas, NE
+      use sizes, only: mnp
+#ifdef CMPI
+      use messenger, only: updateR
+      use global, only: dumy1, dumy2
+#endif
+      implicit none
+      integer, intent(in) :: it
+      real(8), intent(in) :: t
+      real(8), allocatable, save :: wet_area(:)
+      integer, allocatable, save :: n_wet(:), n_all(:)
+      integer :: ie, k, n, i, imax, n_undiv, n_mis
+      real(8) :: s, smax
+
+      if (.not. allocated(wet_area)) allocate (wet_area(mnp), n_wet(mnp), n_all(mnp))
+      wet_area = 0.d0
+      n_wet = 0
+      n_all = 0
+      do ie = 1, NE
+         do k = 1, 3
+            n = NM(ie, k)
+            n_all(n) = n_all(n) + 1
+            if (noff(ie) == 1) then
+               wet_area(n) = wet_area(n) + 0.5d0*areas(ie)
+               n_wet(n) = n_wet(n) + 1
+            end if
+         end do
+      end do
+
+      if (area_check_on) then
+         n_undiv = 0
+         n_mis = 0
+         smax = -1.d0
+         imax = 1
+         do i = 1, mnp
+            if (wet_area(i) > 0.d0) then
+               if (TotalArea(i) == 0.d0) n_undiv = n_undiv + 1
+               if (abs(TotalArea(i) - wet_area(i)) > 1.d-12*wet_area(i)) n_mis = n_mis + 1
+            end if
+            s = hypot(uu1(i), vv1(i))
+            if (s > smax) then
+               smax = s
+               imax = i
+            end if
+         end do
+         ! uu1 here is the velocity from the previous momentum solve. TotalArea is
+         ! still the value that solve used; n_mismatch counts nodes whose wet area
+         ! changed during this step's DG update.
+         write (area_unit, '(i8,1x,es14.6,2(1x,i7),1x,es12.4,1x,i7,2(1x,es12.4),3(1x,i3))') &
+            it, t, n_undiv, n_mis, smax, imax, TotalArea(imax), wet_area(imax), &
+            nodecode(imax), n_wet(imax), n_all(imax)
+         if (mod(it, 100) == 0) flush (area_unit)
+      end if
+
+      TotalArea(1:mnp) = wet_area
+      MJU(1:mnp) = max(n_wet, 1)
+      if (.not. allocated(front_node)) allocate (front_node(mnp))
+      front_node = (n_wet > 0 .and. n_wet < n_all)
+#ifdef CMPI
+      call updateR(TotalArea, dumy1, dumy2, 1)
+#endif
+   end subroutine momentum_area
 
    
 
@@ -337,6 +616,7 @@ contains
 
             f_hat = numerical_flux(ZE_IN, ZE_EX, HB_IN, HB_EX, qx_ex, qy_ex, &
                              qx_ex, qy_ex, NX, NY, SFAC_IN, SFAC_EX)
+            if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*XLEN(GED)*WEGP(I, pa)*F_HAT
 
 !.....Compute the edge integral
 
@@ -393,7 +673,7 @@ contains
                EL_EX = NEDEL(2, GED)
 
 !.......If both elements on either side of edge are dry then skip
-
+               if (jump_skip_dry .and. ((wdflg(el_in) == 0) .or. (wdflg(el_ex) == 0))) cycle
 
 !.....Retrieve the components of the normal vector to the edge
 
@@ -583,6 +863,11 @@ contains
                        call MPI_ABORT(MPI_COMM_WORLD, MYPROC)
 #else
                        print *, 'ERROR: Mass violation at global edge ', ged
+                       print '(a,2i9,a,2i2,a,2es12.4,a,es12.4,a,i2)', '  el_in/el_ex', el_in, el_ex, &
+                          '  wdflg', wdflg(el_in), wdflg(el_ex), '  mass', MASS_EL_IN, MASS_EL_EX, &
+                          '  F_hat*len*dt', F_HAT*XLEN(GED)*DTDP, '  gp', I
+                       print '(a,3f12.5,a,3f12.5)', '  ze_in/ze_ex/hb at gp', ZE_IN, ZE_EX, HB_IN, &
+                          '  u,v,|e|', U_EDGE, V_EDGE, XLEN(GED)
                        stop
 #endif
 #else
@@ -639,6 +924,7 @@ contains
                               cycle
                            end if
                         end if
+                     if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*XLEN(GED)*WEGP(I, pa)*F_HAT
                      do K = 1, 3
 
                         W_IN = EDFAC_IN*EDGEQ(K, GP_IN, LED_IN, pa)
@@ -861,6 +1147,7 @@ contains
 !DIR$ FORCEINLINE
                      F_hat = numerical_flux(ZE_IN, ZE_EX, HB_IN, HB_EX, U_EDGE, V_EDGE, &
                                       U_EDGE, V_EDGE, NX, NY, SFAC_IN, SFAC_EX)
+                     if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*XLEN(GED)*WEGP(I, pa)*F_HAT
 
 !.....Compute the edge integral
                      do K = 1, 3
@@ -1059,6 +1346,149 @@ contains
 
 
          end subroutine computeOceanPressure
+
+
+!------------------------------------------------------------------------------
+!     Mass-balance diagnostic
+!
+!     For each element K (A_K = area, zbar = mode-1 coefficient = element mean
+!     elevation, Phi_e = integral of F_hat.n over edge e):
+!        r_K = A_K*(zbar_K^{n+1} - zbar_K^n) + dt*sum_{e in K} s_{K,e}*Phi_e
+!     where s = +1 if K = NEDEL(1,e) (n points out of K) and -1 otherwise.
+!     r_K = 0 means each element's mass change equals its single-valued edge
+!     fluxes, i.e. local conservation. Globally:
+!        V(t) - V(0) - (cumulative net boundary inflow) = 0.
+!     Valid for forward Euler (NRK = 1), without rain. Under MPI, r_K is
+!     evaluated for owned elements only (their edge fluxes are all computed
+!     locally), boundary inflow is counted on edges of owned elements, and
+!     volume, inflow, sum|r_K|, n_wet (sum) and max|r_K|/A_K (max) are reduced.
+!------------------------------------------------------------------------------
+         subroutine mass_check_init()
+            use DG, only: MNED
+            use mesh, only: AREAS
+            character(len=16) :: envval
+            integer :: envlen, envstat, j
+
+            call get_environment_variable('ADCIRC_DG_MASSCHECK', envval, envlen, envstat)
+            if (envstat /= 0) return
+            if (trim(envval) == '0' .or. envlen == 0) return
+            if (NRK /= 1) then
+               if (myproc == 0) write (*, *) 'ADCIRC_DG_MASSCHECK ignored: requires NRK = 1'
+               return
+            end if
+
+            mb_on = .true.
+            allocate (mb_edge_flux(MNED), mb_ze_old(MNE), mb_is_bnd(MNED))
+            mb_is_bnd = .false.
+            mb_is_bnd(NEEDN(1:NEEDS)) = .true.
+            mb_is_bnd(NFEDN(1:NFEDS)) = .true.
+            mb_vol0 = 0.d0
+            do j = 1, MNE
+               if (.not. mb_owned(j)) cycle
+               mb_vol0 = mb_vol0 + 0.5d0*AREAS(j)*(ZE(1, j, 1) + HB(1, j, 1))
+            end do
+            call mb_reduce_sum(mb_vol0)
+            mb_cum_inflow = 0.d0
+            if (myproc /= 0) return
+            open (newunit=mb_unit, file='dg_mass_balance.txt', status='replace', action='write')
+            write (mb_unit, '(a)') '# it  time(s)  volume(m3)  dV=V-V0  cum_inflow  global_err=dV-inflow' // &
+               '  rel_global_err  max|r_K|/A_K(m)  sum|r_K|(m3)  n_wet'
+         end subroutine mass_check_init
+
+         logical function mb_owned(j)
+            !! True if this rank owns element j (always true in serial)
+#ifdef CMPI
+            use messenger_elem, only: RESELEM
+#endif
+            integer, intent(in) :: j
+#ifdef CMPI
+            mb_owned = RESELEM(j)
+#else
+            mb_owned = j > 0
+#endif
+         end function mb_owned
+
+         subroutine mb_reduce_sum(x)
+            !! Sum a scalar across compute ranks (no-op in serial)
+#ifdef CMPI
+            use mpi_f08, only: MPI_Allreduce, MPI_IN_PLACE, MPI_DOUBLE_PRECISION, MPI_SUM
+            use global, only: comm
+            integer :: ierr
+#endif
+            real(8), intent(inout) :: x
+#ifdef CMPI
+            call MPI_Allreduce(MPI_IN_PLACE, x, 1, MPI_DOUBLE_PRECISION, MPI_SUM, comm, ierr)
+#endif
+         end subroutine mb_reduce_sum
+
+         subroutine mb_reduce_max(x)
+            !! Max of a scalar across compute ranks (no-op in serial)
+#ifdef CMPI
+            use mpi_f08, only: MPI_Allreduce, MPI_IN_PLACE, MPI_DOUBLE_PRECISION, MPI_MAX
+            use global, only: comm
+            integer :: ierr
+#endif
+            real(8), intent(inout) :: x
+#ifdef CMPI
+            call MPI_Allreduce(MPI_IN_PLACE, x, 1, MPI_DOUBLE_PRECISION, MPI_MAX, comm, ierr)
+#endif
+         end subroutine mb_reduce_max
+
+         subroutine mass_check_begin()
+            mb_edge_flux = 0.d0
+            mb_ze_old(1:MNE) = ZE(1, 1:MNE, 1)
+         end subroutine mass_check_begin
+
+         subroutine mass_check_end(it, time)
+            use mesh, only: AREAS
+            use DG, only: NEDGES
+            integer, intent(in) :: it
+            real(8), intent(in) :: time
+
+            integer :: j, e, k, ged
+            real(8) :: area, r, rmax, rsum, vol, inflow, dv, gerr, nwet
+            real(8), allocatable :: net_out(:)
+
+            allocate (net_out(MNE))
+            net_out = 0.d0
+            inflow = 0.d0
+            do ged = 1, NEDGES
+               if (mb_edge_flux(ged) == 0.d0) cycle
+               net_out(NEDEL(1, ged)) = net_out(NEDEL(1, ged)) + mb_edge_flux(ged)
+               if (mb_is_bnd(ged)) then
+                  if (mb_owned(NEDEL(1, ged))) inflow = inflow - mb_edge_flux(ged)
+               else
+                  net_out(NEDEL(2, ged)) = net_out(NEDEL(2, ged)) - mb_edge_flux(ged)
+               end if
+            end do
+            call mb_reduce_sum(inflow)
+            mb_cum_inflow = mb_cum_inflow + DTDP*inflow
+
+            rmax = 0.d0
+            rsum = 0.d0
+            vol = 0.d0
+            nwet = 0.d0
+            do j = 1, MNE
+               if (.not. mb_owned(j)) cycle
+               if (WDFLG(j) == 1) nwet = nwet + 1.d0
+               area = 0.5d0*AREAS(j)
+               r = area*(ZE(1, j, 1) - mb_ze_old(j)) + DTDP*net_out(j)
+               rmax = max(rmax, abs(r)/area)
+               rsum = rsum + abs(r)
+               vol = vol + area*(ZE(1, j, 1) + HB(1, j, 1))
+            end do
+            call mb_reduce_sum(vol)
+            call mb_reduce_sum(rsum)
+            call mb_reduce_sum(nwet)
+            call mb_reduce_max(rmax)
+            deallocate (net_out)
+            if (myproc /= 0) return
+            dv = vol - mb_vol0
+            gerr = dv - mb_cum_inflow
+            write (mb_unit, '(i10,1x,es16.8,1x,es22.14,6(1x,es13.5),1x,i9)') it, time, vol, dv, &
+               mb_cum_inflow, gerr, gerr/mb_vol0, rmax, rsum, nint(nwet)
+            if (mod(it, 100) == 0) flush (mb_unit)
+         end subroutine mass_check_end
 
          subroutine adjust_depth()
             use global, only: NOFF, nodecode, uu1, vv1
@@ -1479,6 +1909,9 @@ contains
             real(SZ), dimension(blocksize, 3) :: zemin1, zemax1
 
             real(sz) :: REDFAC(blocksize), REDMAX(blocksize), bound, div(blocksize)
+            real(sz) :: dev_un, dev_lim
+            real(SZ), allocatable :: FRONT_L(:)
+            integer :: nwet_l
             real(sz) :: ze_dg(MNEI)
             real(SZ), allocatable :: ZE_MIN1(:), ZE_MAX1(:), QX_MIN1(:), QX_MAX1(:)
             real(SZ), allocatable :: QY_MIN1(:), QY_MAX1(:)
@@ -1489,6 +1922,7 @@ contains
 
             allocate (ZE_MIN1(NP), ZE_MAX1(NP), QX_MIN1(NP))
             allocate (QY_MIN1(NP), QY_MAX1(NP), QX_MAX1(NP))
+            allocate (FRONT_L(NP))
             !     FIND THE MAXIMUM AND MINIMUM OF EACH VARIABLE OVER ALL ELEMENTS
             !     SHARING A NODE
 
@@ -1504,10 +1938,19 @@ contains
 
                NO_NBORS = EL_COUNT(I)
 
+               ! Front node: belongs to both wet and dry elements (current NOFF)
+               nwet_l = 0
+               do J = 1, NO_NBORS
+                  nwet_l = nwet_l + noff(ELETAB(I, 1 + J))
+               end do
+               FRONT_L(I) = 0.d0
+               if (nwet_l > 0 .and. nwet_l < NO_NBORS) FRONT_L(I) = 1.d0
+
                do J = 1, NO_NBORS
                   NBOR_EL = ELETAB(I, 1 + J)
 
                   !IF(noff(NBOR_EL).EQ.0) CYCLE ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
+                  if (lim_wet_only .and. noff(NBOR_EL) == 0) cycle
 
                   ZE_DG(J) = ZE(1, NBOR_EL, IRK + 1)
 
@@ -1524,6 +1967,7 @@ contains
 #ifdef CMPI
             call UPDATER(ZE_MIN1, ZE_MAX1, QX_MIN1, 3)
             call UPDATER(QX_MAX1, QY_MIN1, QY_MAX1, 3)
+            call UPDATER(FRONT_L, QX_MIN1, QX_MAX1, 1)
 #endif
 
             bb = 1
@@ -1620,6 +2064,30 @@ contains
                simd4: do i = block_start, block_end
                   jj = i - block_start + 1
                   IF(noff(I).EQ.1) then ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
+                  if (lim_skip_front) then
+                     if (FRONT_L(NM(I, 1)) + FRONT_L(NM(I, 2)) + FRONT_L(NM(I, 3)) > 0.d0) cycle
+                  end if
+                  if (lim_wet_only .and. ZE_MIN1(NM(I, 1)) > ZE_MAX1(NM(I, 1))) cycle
+                  ! Front elements keep at least a fraction lim_noflat_tol of their
+                  ! unlimited slope (vertex deviation from the mean), so the limiter
+                  ! cannot flatten them and remove their pressure gradient.
+                  if (lim_noflat_tol > 0.d0) then
+                     if (FRONT_L(NM(I, 1)) + FRONT_L(NM(I, 2)) + FRONT_L(NM(I, 3)) > 0.d0) then
+                        dev_un = 0.d0
+                        do k = 1, 3
+                           dev_un = max(dev_un, abs(PHI_CORNER(2, k, 1)*ZEC(jj, 2) + &
+                                                    PHI_CORNER(3, k, 1)*ZEC(jj, 3)))
+                        end do
+                        dev_lim = maxval(abs(ZEVERTEX(jj, :) - ZEC(jj, 1)))
+                        if (dev_un > 0.d0 .and. dev_lim < lim_noflat_tol*dev_un) then
+                           if (.not. lim_noflat_keep) then
+                              ZE(2, I, IRK + 1) = lim_noflat_tol*ZEC(jj, 2)
+                              ZE(3, I, IRK + 1) = lim_noflat_tol*ZEC(jj, 3)
+                           end if
+                           cycle
+                        end if
+                     end if
+                  end if
 
                   ZE(2, I, IRK + 1) = -1.d0/6.d0*(ZEVERTEX(jj, 1) + ZEVERTEX(jj, 2)) &
                                       + 1.d0/3.d0*ZEVERTEX(jj, 3)

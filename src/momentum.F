@@ -167,7 +167,9 @@ C                            r.l.  06/22/2005                                  *
 C*******************************************************************************
 
       SUBROUTINE Mom_Eqs_New_NC(it)
-      use DG, only : ze, modal_to_nodal, ze_nodal, jumpX, jumpY
+      use DG, only : ze, modal_to_nodal, ze_nodal, jumpX, jumpY,
+     &               ocean_p_mode, ob_noadv, trace_node,
+     &               front_noadv, front_node, adv_upwind
       USE GLOBAL, ONLY : UU2, VV2, QX2, QY2, ALPHAL, CBaroclinic, C3D, IDEN,
      &  CME_AreaInt_Corr, CME_AreaInt_Orig, CME_LS_IBPQ, CME_LS_IBPSQ,
      &  CME_LS_IBPSV, CSmag_Eh, Smag_Comp_Flag, CTIP, DT, CME_LS_IBPV,
@@ -223,7 +225,11 @@ C... SB
       INTEGER NBDI
       INTEGER NNFirst
 
-      real(8) perturb
+      REAL(8) ADVFAC, TRADVX, TRADVY, TRPX, TRPY, TRTA
+      REAL(8) ADVF(3), XCE, YCE, DXK, DYK, UK, VK, WUP, TRUPX, TRUPY
+      INTEGER NMK
+      REAL(8), ALLOCATABLE, SAVE :: UPWX(:), UPWY(:), UPWW(:)
+      LOGICAL, ALLOCATABLE, SAVE :: OBNODE(:)
       REAL(8) BTP1N1, BTP1N2, BTP1N3, BTP2N1, BTP2N2, BTP2N3
       REAL(8) DBTPDXA, DBTPDYA, DBTPDX1A, DBTPDY1A, DBTPDX2A, DBTPDY2A
       REAL(8) DBCPDX1A, DBCPDY1A, DBCPDX2A, DBCPDY2A
@@ -303,12 +309,19 @@ C     WJP: initialize baroclinic pressure gradients to zero
       DBCPDX1A = 0d0; DBCPDX2A = 0d0; DBCPDX3A = 0d0;
       DBCPDY1A = 0d0; DBCPDY2A = 0d0; DBCPDY3A = 0d0;
 
-      ! initial perturbation test
-      if (it == 1) then
-         vv1 = vv1 + 1d-11
-      endif
 
-
+      TRADVX=0.D0; TRADVY=0.D0; TRPX=0.D0; TRPY=0.D0
+      TRUPX=0.D0; TRUPY=0.D0
+      IF (DG_CONT.AND.adv_upwind.GT.0) THEN
+         IF (.NOT.ALLOCATED(UPWX)) THEN
+            ALLOCATE(UPWX(NP), UPWY(NP), UPWW(NP), OBNODE(NP))
+            OBNODE = .FALSE.
+            DO I=1,SIZE(NBD)
+               IF (NBD(I).GE.1.AND.NBD(I).LE.NP) OBNODE(NBD(I))=.TRUE.
+            ENDDO
+         ENDIF
+         UPWX=0.D0; UPWY=0.D0; UPWW=0.D0
+      ENDIF
       DO IE=1,NE
 
 C...  SET NODAL VALUES FOR EACH ELEMENT
@@ -414,6 +427,7 @@ C...  Compute element averaged quantities
             BTP1N3=ze_nodal(3,IE,1)
             BTP2N3=ze_nodal(3,IE,2)
 
+            if (ocean_p_mode == 0) then
             if (any(nbd == nm1)) then
                btp1n1 = eta1(nm1)
                btp2n1 = eta2(nm1)
@@ -425,6 +439,7 @@ C...  Compute element averaged quantities
             if (any(nbd == nm3)) then
                btp1n3 = eta1(nm3)
                btp2n3 = eta2(nm3)
+            endif
             endif
 
             H1N1=ze_nodal(1,IE,1) + dp(nm1)
@@ -633,13 +648,55 @@ C...  Compute the lateral viscous terms for the element (symmetric velocity form
             LSYYN3=EVMH1N3*DV1DY
          ENDIF
 
+C...  EXPERIMENT (ADCIRC_DG_OBNOADV=1): no advection in elements touching
+C...  an elevation-specified boundary node
+         ADVFAC = IFNLCT
+         IF (DG_CONT.AND.ob_noadv) THEN
+            IF (ANY(NBD == NM1).OR.ANY(NBD == NM2).OR.ANY(NBD == NM3))
+     &         ADVFAC = 0.D0
+         ENDIF
+C...  EXPERIMENT (ADCIRC_DG_FRONTNOADV=1): no advection in front elements
+         IF (DG_CONT.AND.front_noadv) THEN
+            IF (front_node(NM1).OR.front_node(NM2).OR.front_node(NM3))
+     &         ADVFAC = 0.D0
+         ENDIF
+C...  EXPERIMENT (ADCIRC_DG_ADVUPWIND=ob|all): at upwinded nodes drop the
+C...  central term and accumulate (u_i.grad u)_K weighted by upstreamness
+         ADVF(:) = ADVFAC
+C...  Elements with ADVFAC=0 still count in the weights (zero contribution),
+C...  as they count in TotalArea for the central term
+         IF (DG_CONT.AND.adv_upwind.GT.0.AND.NCEle.NE.0) THEN
+            XCE = THIRD*(X(NM1)+X(NM2)+X(NM3))
+            YCE = THIRD*(Y(NM1)+Y(NM2)+Y(NM3))
+            DO K=1,3
+               NMK = NM(IE,K)
+               IF (adv_upwind.EQ.1.AND..NOT.OBNODE(NMK)) CYCLE
+               ADVF(K) = 0.D0
+               UK = UU1(NMK)
+               VK = VV1(NMK)
+C...           true distances: d/dx = sfdxfac d/dX, so dx = dX/sfdxfac
+C...           (ICS=2 CPP stretching; both factors are 1 for ICS=1)
+               DXK = (XCE - X(NMK))/sfdxfac
+               DYK = (YCE - Y(NMK))/sfdyfac
+               WUP = SQRT((UK*UK+VK*VK)*(DXK*DXK+DYK*DYK))
+               IF (WUP.LE.0.D0) CYCLE
+               WUP = MAX(0.D0, -(UK*DXK+VK*DYK)/WUP)*AreaIE
+               IF (WUP.LE.0.D0) CYCLE
+C...           DU1DXA etc. are gradient x area, so divide by AreaIE
+               UPWX(NMK) = UPWX(NMK)
+     &              + ADVFAC*WUP*(UK*DU1DXA+VK*DU1DYA)/AreaIE
+               UPWY(NMK) = UPWY(NMK)
+     &              + ADVFAC*WUP*(UK*DV1DXA+VK*DV1DYA)/AreaIE
+               UPWW(NMK) = UPWW(NMK) + WUP
+            ENDDO
+         ENDIF
 C
 C...  LOAD NON-LUMPED ELEMENTAL COMPONENTS FOR X-MOMENTUM EQUATION INTO
 C...  TEMP_LV_A VECTOR FOR NODE NM1
 
          TEMP_LV_A1=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDU1DXA+V1AvgDU1DYA)
+     &             -ADVF(1)*(U1AvgDU1DXA+V1AvgDU1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDXA - DBCPDX1A
 C...  LATERAL VISCOUS TERMS
@@ -654,7 +711,7 @@ C...  TEMP_LV_A VECTOR FOR NODE NM2
 C...
          TEMP_LV_A2=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDU1DXA+V1AvgDU1DYA)
+     &             -ADVF(2)*(U1AvgDU1DXA+V1AvgDU1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDXA - DBCPDX2A
 C...  LATERAL VISCOUS TERMS
@@ -669,7 +726,7 @@ C...  TEMP_LV_A VECTOR FOR NODE NM3
 C...
          TEMP_LV_A3=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDU1DXA+V1AvgDU1DYA)
+     &             -ADVF(3)*(U1AvgDU1DXA+V1AvgDU1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDXA - DBCPDX3A
 C...  LATERAL VISCOUS TERMS
@@ -683,7 +740,7 @@ C...  TEMP_LV_B VECTOR FOR NODE NM1
 
          TEMP_LV_B1=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDV1DXA+V1AvgDV1DYA)
+     &             -ADVF(1)*(U1AvgDV1DXA+V1AvgDV1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDYA - DBCPDY1A
 C...  LATERAL VISCOUS TERMS
@@ -698,7 +755,7 @@ C...  TEMP_LV_B VECTOR FOR NODE NM2
 
          TEMP_LV_B2=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDV1DXA+V1AvgDV1DYA)
+     &             -ADVF(2)*(U1AvgDV1DXA+V1AvgDV1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDYA - DBCPDY2A
 C...  LATERAL VISCOUS TERMS
@@ -712,7 +769,7 @@ C...  TEMP_LV_B VECTOR FOR NODE NM3
 
          TEMP_LV_B3=NCEle*DT*(
 C...  ADVECTIVE TERMS
-     &             -IFNLCT*(U1AvgDV1DXA+V1AvgDV1DYA)
+     &             -ADVF(3)*(U1AvgDV1DXA+V1AvgDV1DYA)
 C...  BAROTROPIC & BAROCLINIC PRESSURE GRADIENT TERMS
      &             -GO2*DBTPDYA - DBCPDY3A
 C...  LATERAL VISCOUS TERMS
@@ -751,6 +808,20 @@ C     Original (incorrect) area integration - for historical comparison
          MOM_LV_Y(NM1)=MOM_LV_Y(NM1)+TEMP_LV_B1 
          MOM_LV_Y(NM2)=MOM_LV_Y(NM2)+TEMP_LV_B2 
          MOM_LV_Y(NM3)=MOM_LV_Y(NM3)+TEMP_LV_B3 
+         IF (trace_node.GT.0) THEN
+            IF (NM1.EQ.trace_node.OR.NM2.EQ.trace_node
+     &          .OR.NM3.EQ.trace_node) THEN
+               DO K=1,3
+                  IF (NM(IE,K).NE.trace_node) CYCLE
+                  TRADVX=TRADVX
+     &                 -NCEle*DT*ADVF(K)*(U1AvgDU1DXA+V1AvgDU1DYA)
+                  TRADVY=TRADVY
+     &                 -NCEle*DT*ADVF(K)*(U1AvgDV1DXA+V1AvgDV1DYA)
+               ENDDO
+               TRPX=TRPX-NCEle*DT*GO2*DBTPDXA
+               TRPY=TRPY-NCEle*DT*GO2*DBTPDYA
+            ENDIF
+         ENDIF
 
       ENDDO
 
@@ -770,10 +841,37 @@ C      DispY=0.D0
       SPNGCOEF_Y = 0.D0
       DO I=1,NP
          NCI=NODECODE(I)
+         IF (I.EQ.trace_node) THEN
+            TRTA=TotalArea(I)
+            IF (TRTA.EQ.0.D0) TRTA=1.D0
+            WRITE(*,'(A,I8,I3,7ES12.4)') ' TRACE mom it,nc,TA,dU adv,',
+     &        IT, NCI, TotalArea(I), TRADVX/TRTA, TRADVY/TRTA
+            WRITE(*,'(A,6ES12.4)') ' TRACE   dU p,jump; u1,v1    ',
+     &        TRPX/TRTA, TRPY/TRTA, 3.D0*DT*G*jumpX(I)/TRTA,
+     &        3.D0*DT*G*jumpY(I)/TRTA, UU1(I), VV1(I)
+         ENDIF
          if (DG_CONT) then
             mom_lv_x(i) = mom_lv_x(i) + 3.d0*dt*g*jumpX(i)
             mom_lv_y(i) = mom_lv_y(i) + 3.d0*dt*g*jumpY(i)
+C...        Upwinded advection (ADCIRC_DG_ADVUPWIND), scaled by the divisor
+C...        applied below (TotalArea, or MJU for CME_AreaInt_Orig)
+            if (adv_upwind.gt.0) then
+               if (UPWW(i).gt.0.d0) then
+                  TRTA = TotalArea(i)
+                  IF (CME_AreaInt_Orig) TRTA = MJU(i)
+                  mom_lv_x(i) = mom_lv_x(i) - dt*TRTA*UPWX(i)/UPWW(i)
+                  mom_lv_y(i) = mom_lv_y(i) - dt*TRTA*UPWY(i)/UPWW(i)
+                  IF (I.EQ.trace_node) THEN
+                     TRUPX = -dt*UPWX(i)/UPWW(i)
+                     TRUPY = -dt*UPWY(i)/UPWW(i)
+                  ENDIF
+               endif
+            endif
          endif
+         IF (I.EQ.trace_node.AND.adv_upwind.GT.0) THEN
+            WRITE(*,'(A,2ES12.4)') ' TRACE   dU upwind adv       ',
+     &        TRUPX, TRUPY
+         ENDIF
          IF (TotalArea(I).ne.0.d0) THEN
             IF (CME_AreaInt_Corr) THEN       !Correct area integration
                MOM_LV_X(I)=MOM_LV_X(I)/TotalArea(I)
@@ -1195,6 +1293,8 @@ C.....interface nodes.
          DDU    = AUV(1,I)*AUV(2,I)-AUV(3,I)*AUV(4,I)
          UU2(I) = (MOM_LV_X(I)*AUV(2,I)-MOM_LV_Y(I)*AUV(3,I))/DDU
          VV2(I) = (MOM_LV_Y(I)*AUV(1,I)-MOM_LV_X(I)*AUV(4,I))/DDU
+         IF (I.EQ.trace_node) WRITE(*,'(A,2ES12.4)')
+     &      ' TRACE   u2,v2              ', UU2(I), VV2(I)
 
 c        IF(MJU(I).NE.NODELE(I)) THEN !uncomment for essential
 c           UBAR2(I)=0.D0    !no slip and normal flux
