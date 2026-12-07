@@ -20,6 +20,7 @@ MODULE DG
    public :: nfedn, fluxtype, jumpX, jumpY
    public :: ocean_p_mode, ob_noadv, trace_node, front_noadv, front_node
    public :: lim_skip_front, lim_wet_only, lim_noflat_tol, lim_noflat_keep
+   public :: adv_upwind
 
    ! EXPERIMENT (ADCIRC_DG_OCEANP): how the momentum pressure gradient treats
    ! elevation-specified (ocean) boundary nodes.
@@ -54,6 +55,18 @@ MODULE DG
    ! ADCIRC_DG_LIMNOFLAT_KEEP=1/0: such elements keep their full unlimited slope (1)
    ! or a fraction lim_noflat_tol of it (0).
    logical :: lim_noflat_keep = .true.
+   ! ADCIRC_DG_ADVUPWIND=off|ob|all: upwind momentum advection at no node (0),
+   ! at elevation-specified boundary nodes (1, 'ob', default) or at every
+   ! node (2, 'all', experimental: too diffusive).
+   ! At such a node i the central lumped term, the area average of
+   ! (u_avg.grad u)_K over the elements around i, is replaced by an average of
+   ! (u_i.grad u)_K weighted by A_K max(0, -cos(u_i, x_cK - x_i)), so only
+   ! elements upstream of i contribute. With no upstream element (inflow at
+   ! an open boundary) advection is zero, i.e. the exterior state is taken to
+   ! equal the boundary state. The upstream direction is measured in true
+   ! distances (CPP scale factors), but is not adjusted for periodic
+   ! boundaries or condensed nodes.
+   integer :: adv_upwind = 1
 
    protected :: nedel, neled
    protected :: g2root, slopeflag

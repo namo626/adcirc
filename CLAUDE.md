@@ -149,7 +149,10 @@ tests/dgcg/run_case.sh bowl                     # serial run + mass/accuracy sum
 - `ADCIRC_DG_OCEANP=exact|dg|bjump` and `ADCIRC_DG_OBNOADV=1` are experimental
   ocean-boundary options, and `ADCIRC_DG_OCEANCHECK=1` logs the DG-vs-specified
   boundary mismatch. See the README. Advection at open-boundary nodes is what
-  destabilizes the beach case.
+  destabilizes the beach case. By default (`ADCIRC_DG_ADVUPWIND=ob`) momentum
+  advection at open-boundary nodes is upwinded, and zero at inflow, which
+  fixes it. `off` restores the central term; `all` upwinds every node but is
+  too diffusive.
 - `ADCIRC_DG_TRACENODE=N` prints per-step momentum terms for one node. It is
   the quickest way to diagnose a local velocity blow-up.
 - Slope limiter: front elements (a vertex belongs to both wet and dry elements)

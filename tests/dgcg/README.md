@@ -105,6 +105,13 @@ The following environment variables are read at the first time step
   t^{n+1}, and where the max is.
 - `ADCIRC_DG_OBNOADV=1` (**experimental**) drops momentum advection in elements
   that touch an elevation-specified boundary node.
+- `ADCIRC_DG_ADVUPWIND=off|ob|all` upwinds momentum advection at
+  elevation-specified boundary nodes (`ob`, **default**) or at every node
+  (`all`, experimental); `off` restores the central term everywhere. At such a
+  node i the central lumped term (area average of (ū·∇u)_K) is replaced by the
+  average of (u_i·∇u)_K weighted by A_K·max(0, −cos(u_i, x_cK − x_i)), so only
+  upstream elements count; with none (inflow) advection is zero. See "Open-
+  boundary upwinding" below.
 
 - `ADCIRC_DG_FRONTNOADV=1` (**experimental**, not recommended) drops momentum
   advection in front elements, i.e. elements with a node that also belongs to
@@ -133,6 +140,32 @@ Flag conventions: linear vs. nonlinear DG continuity follows `NOLIFA`.
 DP > 0 everywhere, and the run stops otherwise. `NOLICA=0` turns off momentum
 advection. DG-SWEM keyed the linear switch on `NOLICAT`, which made
 `NOLICA=NOLICAT=0` produce NaNs on meshes with dry land.
+
+## Open-boundary upwinding (2026-12-06, branch `claude-dgcg-obupwind`)
+
+With the front limiter fix in place, the frictionless beach failed at the open
+boundary (node 214, x = 0) at 22.4 h. The lumped central advection term at an
+open-boundary node only sees elements on the interior side, and at inflow it
+extrapolates interior gradients outward. `ADCIRC_DG_ADVUPWIND` replaces it
+with a one-sided upstream estimate (first order, consistent; see Diagnostics).
+
+| Case | off | `ob` (default) | `all` |
+|---|---|---|---|
+| beach (frictionless) | fails at 22.4 h, node 214 | **finishes 48 h**, max \|u\| 1.84, 0 steps > 2 m/s | finishes, 0.88 |
+| beach_fric | 0.34 | 0.34 (identical) | |
+| Shinnecock | 2.42, 76272 steps > 2 m/s | 2.37, 50389 | 2.02, 4249 |
+| bowl (no open boundary) | ζ L2 at τ 1.68e-2, max \|u\| 4.19 | bitwise identical | ζ L2 at τ 3.23e-2, max \|u\| 2.19 |
+| lake_at_rest | at rest | | at rest (7.7e-17) |
+| annulus (linear, no advection) | | bitwise identical | |
+| quarterannular (nonlinear) | | max change 2.6 mm in ζ (0.4% of max), 0.57 mm/s in u | |
+
+Mass is conserved to round-off in all of these. `all` damps the shoreline
+velocities but roughly doubles the bowl elevation error and slows wetting
+(first-order upwind diffusion), so `ob` is the useful setting and is now the
+default (`ADCIRC_DG_ADVUPWIND=off` restores the central term). The upstream
+direction is measured in true distances (X/Y offsets divided by the CPP scale
+factors used for the gradients) but is not adjusted for periodic boundaries or
+condensed nodes.
 
 ## Front velocity spikes (2026-12-06, branch `claude-dgcg-front`)
 

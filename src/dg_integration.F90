@@ -10,7 +10,7 @@ module dg_integration
                  m_inv, phi_edge, phi_area, xfac, yfac, bathed, sfaced, negp, bath, srfac, ncele, nagp, &
                  bath, dbathdx, dbathdy, sfac_elem, nrk, leq, nieds, nleq, prep_DG, &
                  nodal_to_modal, modal_to_nodal, ze_nodal, dg_basis, ocean_p_mode, &
-                 ob_noadv, trace_node, front_noadv, front_node, lim_skip_front, lim_wet_only, &
+                 ob_noadv, trace_node, front_noadv, front_node, adv_upwind, lim_skip_front, lim_wet_only, &
                  lim_noflat_tol, lim_noflat_keep
    use ADC_CONSTANTS, only: G
 #ifdef CMPI
@@ -130,6 +130,20 @@ contains
             if (st == 0 .and. len_trim(v) > 0) read (v, *) lim_noflat_tol
             call get_environment_variable('ADCIRC_DG_LIMNOFLAT_KEEP', v, status=st)
             if (st == 0) lim_noflat_keep = (trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_ADVUPWIND', v, status=st)
+            if (st == 0 .and. len_trim(v) > 0) then
+               select case (trim(v))
+               case ('0', 'off')
+                  adv_upwind = 0
+               case ('ob')
+                  adv_upwind = 1
+               case ('all')
+                  adv_upwind = 2
+               case default
+                  write (*, *) 'ERROR: ADCIRC_DG_ADVUPWIND must be off, ob or all, got ', trim(v)
+                  stop
+               end select
+            end if
             call get_environment_variable('ADCIRC_DG_OBNOADV', v, status=st)
             ob_noadv = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_OCEANCHECK', v, status=st)
