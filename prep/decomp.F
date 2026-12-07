@@ -1281,7 +1281,13 @@ C.....namo 5/22 - add DG part
 ! A resident element; Do nothing
          ELSE IF((PE1.NE.PE2.AND.PE2.NE.PE3.AND.PE3.NE.PE1).AND.
      &    (PE1.EQ.I.OR.PE2.EQ.I.OR.PE3.EQ.I)) THEN
-! An element shared by three different sub-domains; Do nothing
+! An element shared by three different sub-domains: computed by the
+! lowest numbered one, received by the other two (see STEP 9-DG-3)
+            IF (I.NE.MIN(PE1,PE2,PE3)) THEN
+               NIEL_RECV(I) = NIEL_RECV(I) + 1
+               NIEL_SEND(MIN(PE1,PE2,PE3)) =
+     &              NIEL_SEND(MIN(PE1,PE2,PE3)) + 1
+            ENDIF
          ELSE IF(PE1.NE.PE2.AND.PE2.NE.PE3.AND.PE3.NE.PE1) THEN
 ! An element added at STEP 5-DG-3
             ! namo - skip this for now
@@ -1292,7 +1298,8 @@ C.....namo 5/22 - add DG part
 ! is sub-domain I.
 
             NIEL_RECV(I) = NIEL_RECV(I) + 1
-            NIEL_SEND(PE1) = NIEL_SEND(PE1) + 1
+            NIEL_SEND(MIN(PE1,PE2,PE3)) =
+     &           NIEL_SEND(MIN(PE1,PE2,PE3)) + 1
 
          ELSE IF((PE1.NE.I.AND.PE2.NE.I).OR.
      &       (PE2.NE.I.AND.PE3.NE.I).OR.
@@ -1395,7 +1402,21 @@ C STEP 9-DG-n
 ! A resident element; Do nothing
        ELSE IF((PE1.NE.PE2.AND.PE2.NE.PE3.AND.PE3.NE.PE1).AND.
      &    (PE1.EQ.I.OR.PE2.EQ.I.OR.PE3.EQ.I)) THEN
-! An element shared by three different sub-domains; Do nothing
+! An element shared by three different sub-domains. Each of the three
+! used to compute it independently, and the copies drifted apart (the
+! global mass balance broke on 3+ ranks). Now the lowest numbered
+! sub-domain computes it and the other two receive it; this matches
+! RESIDENT_EL in prep.F (DG.18).
+         K = MIN(PE1,PE2,PE3)
+         IF (I.NE.K) THEN
+            NIEL_RECV(I) = NIEL_RECV(I) + 1
+            IEL_RECV(1,NIEL_RECV(I),I) = K
+            IEL_RECV(2,NIEL_RECV(I),I) = J
+
+            NIEL_SEND(K) = NIEL_SEND(K) + 1
+            IEL_SEND(1,NIEL_SEND(K),K) = I
+            IEL_SEND(2,NIEL_SEND(K),K) = IELG
+         ENDIF
       ELSE IF(PE1.NE.PE2.AND.PE2.NE.PE3.AND.PE3.NE.PE1) THEN
 ! An element added at STEP 5-DG-3
          ! namo - skip for now
@@ -1405,13 +1426,16 @@ C STEP 9-DG-n
 ! to three different sub-domains and none of the sub-domains
 ! is sub-domain I.
 
+! Received from the sub-domain that computes it (the lowest numbered of
+! the three, see below), not PE1, which may itself only hold a copy.
+         K = MIN(PE1,PE2,PE3)
          NIEL_RECV(I) = NIEL_RECV(I) + 1
-         IEL_RECV(1,NIEL_RECV(I),I) = PE1
+         IEL_RECV(1,NIEL_RECV(I),I) = K
          IEL_RECV(2,NIEL_RECV(I),I) = J
 
-         NIEL_SEND(PE1) = NIEL_SEND(PE1) + 1
-         IEL_SEND(1,NIEL_SEND(PE1),PE1) = I
-         IEL_SEND(2,NIEL_SEND(PE1),PE1) = IELG
+         NIEL_SEND(K) = NIEL_SEND(K) + 1
+         IEL_SEND(1,NIEL_SEND(K),K) = I
+         IEL_SEND(2,NIEL_SEND(K),K) = IELG
 
       ELSE IF((PE1.NE.I.AND.PE2.NE.I).OR. (PE2.NE.I.AND.PE3.NE.I).OR.
      &     (PE3.NE.I.AND.PE1.NE.I)) THEN

@@ -49,6 +49,7 @@ module MESSENGER_ELEM
 !
 
    public :: updater_elem_mod, message_start_elem, msg_table_elem
+   public :: RESELEM  ! true for elements this rank owns (not halo copies)
 !---------------------end of data declarations--------------------------------C
 
 contains

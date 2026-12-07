@@ -130,13 +130,18 @@ accuracy against analytical solutions. Matching GWCE results is *not* a goal.
 ```bash
 python3 tests/dgcg/gen_cases.py                 # synthetic cases (lake_at_rest, bowl, beach)
 tests/dgcg/run_case.sh bowl                     # serial run + mass/accuracy summary
+tests/dgcg/run_case_mpi.sh 4 bowl               # adcprep + padcirc on 4 ranks
+python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4
 ```
 
 - `tests/dgcg/monitor.py` (run with `~/venvs/adcirc/bin/python`) is a read-only
   web page on port 8000 for watching runs from the LAN.
 - `ADCIRC_DG_MASSCHECK=1` writes `dg_mass_balance.txt`, a per-step
-  local/global mass residual (serial runs, NRK=1 only). Residuals should stay
-  at round-off.
+  local/global mass residual (NRK=1 only; under MPI it sums over owned
+  elements and rank 0 writes it). Residuals should stay at round-off.
+- Parallel results should match serial bitwise or to round-off. Each DG element
+  has exactly one computing rank (adcprep `decomp.F` STEP 9-DG-1/9-DG-3; DG.18
+  `RESIDENT_EL` in `prep.F`); other ranks hold received copies.
 - `ADCIRC_DG_AREACHECK=1` writes `dg_area_check.txt`, which logs per-step changes in the
   lumped momentum areas (serial).
 - By default, `jump_EDGE_HYDRO` skips pressure-jump terms on edges with a dry

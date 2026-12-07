@@ -12,7 +12,15 @@ python3 tests/dgcg/gen_cases.py          # writes cases/{lake_at_rest,bowl,beach
 tests/dgcg/run_case.sh lake_at_rest      # runs in tests/dgcg/runs/lake_at_rest
 ADCIRC_DG_JUMPALL=1 tests/dgcg/run_case.sh lake_at_rest    # old jump-term behaviour, see below
 python3 tests/dgcg/analyze.py tests/dgcg/runs/bowl          # re-analyze a run
+tests/dgcg/run_case_mpi.sh 4 bowl        # adcprep + padcirc on 4 ranks, in runs/bowl_np4
+python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4   # serial vs parallel
 ```
+
+Parallel runs need `padcirc` and `adcprep` (`cmake -B build -DBUILD_PADCIRC=ON
+-DBUILD_ADCPREP=ON`). `MPIRUN="mpirun --oversubscribe"` passes options to mpirun.
+`compare_runs.py` reports the max difference of the global fort.63/fort.64, the
+first record above `--tol`, wet/dry mismatches, and whether the worst node is on
+a subdomain boundary.
 
 `gen_cases.py CASE --dx DX` writes a different resolution to `cases/CASE_dxDX`
 (used for the bowl and annulus convergence runs). Generated cases and `runs/` are
@@ -70,7 +78,9 @@ The following environment variables are read at the first time step
 (`dg_integration.F90`):
 
 - `ADCIRC_DG_MASSCHECK=1` writes `dg_mass_balance.txt`, one row per step. It
-  works only for serial runs with `NRK=1` and no rain.
+  needs `NRK=1` and no rain. Under MPI, rank 0 writes it: `r_K` is evaluated for
+  the elements each rank owns (`RESELEM`, from DG.18), and the totals are
+  reduced across ranks, so the file has the same meaning as in serial.
   - Local residual per element:
     `r_K = A_K (ζ̄_K^{n+1} − ζ̄_K^n) + Δt Σ_{e∈∂K} ±Φ_e`.
     Here `Φ_e = ∫_e F̂·n ds` is computed once per edge from the same `F̂` the
@@ -140,6 +150,33 @@ Flag conventions: linear vs. nonlinear DG continuity follows `NOLIFA`.
 DP > 0 everywhere, and the run stops otherwise. `NOLICA=0` turns off momentum
 advection. DG-SWEM keyed the linear switch on `NOLICAT`, which made
 `NOLICA=NOLICAT=0` produce NaNs on meshes with dry land.
+
+## Parallel runs (2026-12-06, branch `claude-dgcg-mpi`)
+
+Every case run on 2, 3 and 4 ranks against serial (`compare_runs.py`):
+
+| Case | Result on 2 / 3 / 4 ranks |
+|---|---|
+| lake_at_rest, beach, beach_fric, quarterannular | bitwise identical to serial |
+| annulus | bitwise on 2 and 4; 3e-9 on 3 |
+| Shinnecock | identical to the output precision (1e-11) |
+| bowl | 5e-8 m in ζ on all three, same nodes: a serial-vs-padcirc difference, not a partition effect |
+
+No wet/dry mismatches; global mass error ≤ 7e-15 everywhere. Two adcprep bugs
+were fixed to get there:
+
+- Elements whose three vertices lie in three different subdomains were computed
+  independently by all three, and the copies drifted apart: on 4 ranks the global
+  mass error grew to 1e-8 (quarterannular) with local residuals at round-off, and
+  the solution diverged from serial starting at subdomain-boundary nodes. Now the
+  lowest-numbered of the three computes the element and the other two receive it
+  (`decomp.F`, STEP 9-DG-1/9-DG-3). Ghost copies added by STEP 5-DG-6 are received
+  from that same rank. Why the independent copies diverged was not pinned down.
+- The element ownership list in DG.18 (`PREPDG18`) left elements with two vertices
+  in one subdomain and one in another unowned (182 of 12800 on the 2-rank bowl),
+  and claimed three-way elements in all three. It now matches the halo exchange,
+  and adcprep warns if the owned total differs from the element count. Only the
+  mass check uses this list.
 
 ## Open-boundary upwinding (2026-12-06, branch `claude-dgcg-obupwind`)
 

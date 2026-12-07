@@ -25,7 +25,8 @@ module dg_integration
    real(sz) :: etratio, rampdg
 
    ! Mass-balance diagnostic, enabled at run time with ADCIRC_DG_MASSCHECK=1.
-   ! Serial and forward Euler (NRK=1) only. Writes dg_mass_balance.txt.
+   ! Forward Euler (NRK=1) only. Writes dg_mass_balance.txt (rank 0 under MPI;
+   ! sums over owned elements, reduced across ranks).
    logical :: mb_on = .false.
    integer :: mb_unit
    real(8), allocatable :: mb_edge_flux(:)
@@ -1357,7 +1358,10 @@ contains
 !     r_K = 0 means each element's mass change equals its single-valued edge
 !     fluxes, i.e. local conservation. Globally:
 !        V(t) - V(0) - (cumulative net boundary inflow) = 0.
-!     Valid for forward Euler (NRK = 1), serial runs, without rain.
+!     Valid for forward Euler (NRK = 1), without rain. Under MPI, r_K is
+!     evaluated for owned elements only (their edge fluxes are all computed
+!     locally), boundary inflow is counted on edges of owned elements, and
+!     volume, inflow, sum|r_K|, n_wet (sum) and max|r_K|/A_K (max) are reduced.
 !------------------------------------------------------------------------------
          subroutine mass_check_init()
             use DG, only: MNED
@@ -1368,12 +1372,8 @@ contains
             call get_environment_variable('ADCIRC_DG_MASSCHECK', envval, envlen, envstat)
             if (envstat /= 0) return
             if (trim(envval) == '0' .or. envlen == 0) return
-#ifdef CMPI
-            if (myproc == 0) write (*, *) 'ADCIRC_DG_MASSCHECK ignored: serial runs only'
-            return
-#endif
             if (NRK /= 1) then
-               write (*, *) 'ADCIRC_DG_MASSCHECK ignored: requires NRK = 1'
+               if (myproc == 0) write (*, *) 'ADCIRC_DG_MASSCHECK ignored: requires NRK = 1'
                return
             end if
 
@@ -1384,13 +1384,55 @@ contains
             mb_is_bnd(NFEDN(1:NFEDS)) = .true.
             mb_vol0 = 0.d0
             do j = 1, MNE
+               if (.not. mb_owned(j)) cycle
                mb_vol0 = mb_vol0 + 0.5d0*AREAS(j)*(ZE(1, j, 1) + HB(1, j, 1))
             end do
+            call mb_reduce_sum(mb_vol0)
             mb_cum_inflow = 0.d0
+            if (myproc /= 0) return
             open (newunit=mb_unit, file='dg_mass_balance.txt', status='replace', action='write')
             write (mb_unit, '(a)') '# it  time(s)  volume(m3)  dV=V-V0  cum_inflow  global_err=dV-inflow' // &
                '  rel_global_err  max|r_K|/A_K(m)  sum|r_K|(m3)  n_wet'
          end subroutine mass_check_init
+
+         logical function mb_owned(j)
+            !! True if this rank owns element j (always true in serial)
+#ifdef CMPI
+            use messenger_elem, only: RESELEM
+#endif
+            integer, intent(in) :: j
+#ifdef CMPI
+            mb_owned = RESELEM(j)
+#else
+            mb_owned = j > 0
+#endif
+         end function mb_owned
+
+         subroutine mb_reduce_sum(x)
+            !! Sum a scalar across compute ranks (no-op in serial)
+#ifdef CMPI
+            use mpi_f08, only: MPI_Allreduce, MPI_IN_PLACE, MPI_DOUBLE_PRECISION, MPI_SUM
+            use global, only: comm
+            integer :: ierr
+#endif
+            real(8), intent(inout) :: x
+#ifdef CMPI
+            call MPI_Allreduce(MPI_IN_PLACE, x, 1, MPI_DOUBLE_PRECISION, MPI_SUM, comm, ierr)
+#endif
+         end subroutine mb_reduce_sum
+
+         subroutine mb_reduce_max(x)
+            !! Max of a scalar across compute ranks (no-op in serial)
+#ifdef CMPI
+            use mpi_f08, only: MPI_Allreduce, MPI_IN_PLACE, MPI_DOUBLE_PRECISION, MPI_MAX
+            use global, only: comm
+            integer :: ierr
+#endif
+            real(8), intent(inout) :: x
+#ifdef CMPI
+            call MPI_Allreduce(MPI_IN_PLACE, x, 1, MPI_DOUBLE_PRECISION, MPI_MAX, comm, ierr)
+#endif
+         end subroutine mb_reduce_max
 
          subroutine mass_check_begin()
             mb_edge_flux = 0.d0
@@ -1404,7 +1446,7 @@ contains
             real(8), intent(in) :: time
 
             integer :: j, e, k, ged
-            real(8) :: area, r, rmax, rsum, vol, inflow, dv, gerr
+            real(8) :: area, r, rmax, rsum, vol, inflow, dv, gerr, nwet
             real(8), allocatable :: net_out(:)
 
             allocate (net_out(MNE))
@@ -1414,29 +1456,38 @@ contains
                if (mb_edge_flux(ged) == 0.d0) cycle
                net_out(NEDEL(1, ged)) = net_out(NEDEL(1, ged)) + mb_edge_flux(ged)
                if (mb_is_bnd(ged)) then
-                  inflow = inflow - mb_edge_flux(ged)
+                  if (mb_owned(NEDEL(1, ged))) inflow = inflow - mb_edge_flux(ged)
                else
                   net_out(NEDEL(2, ged)) = net_out(NEDEL(2, ged)) - mb_edge_flux(ged)
                end if
             end do
+            call mb_reduce_sum(inflow)
             mb_cum_inflow = mb_cum_inflow + DTDP*inflow
 
             rmax = 0.d0
             rsum = 0.d0
             vol = 0.d0
+            nwet = 0.d0
             do j = 1, MNE
+               if (.not. mb_owned(j)) cycle
+               if (WDFLG(j) == 1) nwet = nwet + 1.d0
                area = 0.5d0*AREAS(j)
                r = area*(ZE(1, j, 1) - mb_ze_old(j)) + DTDP*net_out(j)
                rmax = max(rmax, abs(r)/area)
                rsum = rsum + abs(r)
                vol = vol + area*(ZE(1, j, 1) + HB(1, j, 1))
             end do
+            call mb_reduce_sum(vol)
+            call mb_reduce_sum(rsum)
+            call mb_reduce_sum(nwet)
+            call mb_reduce_max(rmax)
+            deallocate (net_out)
+            if (myproc /= 0) return
             dv = vol - mb_vol0
             gerr = dv - mb_cum_inflow
             write (mb_unit, '(i10,1x,es16.8,1x,es22.14,6(1x,es13.5),1x,i9)') it, time, vol, dv, &
-               mb_cum_inflow, gerr, gerr/mb_vol0, rmax, rsum, count(WDFLG(1:MNE) == 1)
+               mb_cum_inflow, gerr, gerr/mb_vol0, rmax, rsum, nint(nwet)
             if (mod(it, 100) == 0) flush (mb_unit)
-            deallocate (net_out)
          end subroutine mass_check_end
 
          subroutine adjust_depth()

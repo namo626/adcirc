@@ -3047,17 +3047,7 @@ c$$$          IF (EL_SHARE(IELG).eq.I) THEN
 c$$$             NRES_ELEM = NRES_ELEM + 1
 c$$$          END IF
 
-          IF(PE1.NE.I.AND.PE2.NE.I.AND.PE3.NE.I) THEN
-            ! DO NOTHING
-          ELSE IF(PE1.EQ.I.AND.PE2.EQ.I.AND.PE3.EQ.I) THEN
-            NRES_ELEM = NRES_ELEM + 1
-          ELSE IF(PE1.EQ.I.AND.PE2.NE.I.AND.PE3.NE.I.AND.PE2.NE.PE3)THEN
-            NRES_ELEM = NRES_ELEM + 1
-          ELSE IF(PE2.EQ.I.AND.PE3.NE.I.AND.PE1.NE.I.AND.PE3.NE.PE1)THEN
-            NRES_ELEM = NRES_ELEM + 1
-          ELSE IF(PE3.EQ.I.AND.PE1.NE.I.AND.PE2.NE.I.AND.PE1.NE.PE2)THEN
-            NRES_ELEM = NRES_ELEM + 1
-          ENDIF
+          IF (RESIDENT_EL(PE1,PE2,PE3,I)) NRES_ELEM = NRES_ELEM + 1
         ENDDO
         res_tot = res_tot + nres_elem
 
@@ -3081,17 +3071,7 @@ c$$$          IF (EL_SHARE(IELG).eq.I) THEN
 c$$$             ITOT = ITOT + 1
 c$$$             RES_ELEM(ITOT) = J
 c$$$          ENDIF
-          IF(PE1.NE.I.AND.PE2.NE.I.AND.PE3.NE.I) THEN
-            ! DO NOTHING
-          ELSE IF(PE1.EQ.I.AND.PE2.EQ.I.AND.PE3.EQ.I) THEN
-            IRES = 1
-          ELSE IF(PE1.EQ.I.AND.PE2.NE.I.AND.PE3.NE.I.AND.PE2.NE.PE3)THEN
-            IRES = 1
-          ELSE IF(PE2.EQ.I.AND.PE3.NE.I.AND.PE1.NE.I.AND.PE3.NE.PE1)THEN
-            IRES = 1
-          ELSE IF(PE3.EQ.I.AND.PE1.NE.I.AND.PE2.NE.I.AND.PE1.NE.PE2)THEN
-            IRES = 1
-          ENDIF
+          IF (RESIDENT_EL(PE1,PE2,PE3,I)) IRES = 1
 
           IF(IRES.EQ.1)THEN
             ITOT = ITOT + 1
@@ -3163,6 +3143,10 @@ C
       ENDDO
 
       print *, 'TOTAL resident elements: ', res_tot
+      IF (res_tot.NE.NELG) THEN
+        print *, 'WARNING: resident elements in DG.18 (', res_tot,
+     &     ') differ from the global element count (', NELG, ')'
+      ENDIF
 C
   92  FORMAT(1X,A6,2X,I7,2X,F9.2)
 1130  FORMAT(8X,9I8)
@@ -3173,6 +3157,31 @@ C
 3040  FORMAT('SEND PE ',2I8)
 C
       RETURN
+
+      CONTAINS
+
+C     Element ownership written to DG.18 (RESELEM in padcirc), consistent
+C     with the halo exchange built in decomp.F (STEP 9-DG-1): an element
+C     with two or three vertices in subdomain IP is computed there and sent
+C     to the others; an element whose vertices lie in three different
+C     subdomains is computed by the lowest numbered one and sent to the
+C     other two. Every element has exactly one owner.
+      LOGICAL FUNCTION RESIDENT_EL(P1,P2,P3,IP)
+      INTEGER, INTENT(IN) :: P1, P2, P3, IP
+      INTEGER NON
+      NON = 0
+      IF (P1.EQ.IP) NON = NON + 1
+      IF (P2.EQ.IP) NON = NON + 1
+      IF (P3.EQ.IP) NON = NON + 1
+      IF (NON.GE.2) THEN
+        RESIDENT_EL = .TRUE.
+      ELSE IF (NON.EQ.1.AND.P1.NE.P2.AND.P2.NE.P3.AND.P3.NE.P1) THEN
+        RESIDENT_EL = IP.EQ.MIN(P1,P2,P3)
+      ELSE
+        RESIDENT_EL = .FALSE.
+      ENDIF
+      END FUNCTION RESIDENT_EL
+
       END
 
       SUBROUTINE PREP19()
