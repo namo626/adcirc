@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This is ADCIRC with a research extension on branch `namo626/dg-cg`. The extension
+This is ADCIRC with a research extension on branch `claude-dgcg`. The extension
 solves the continuity equation with a discontinuous Galerkin (DG) method and the
 momentum equations with ADCIRC's usual continuous Galerkin (CG) method. It is based
 on Dawson & Proft (2002), and the DG code is ported from DG-SWEM. Unless stated
