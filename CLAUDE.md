@@ -169,5 +169,16 @@ python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4
   open-boundary instabilities disappear with quadratic friction (`beach_fric`).
 - Linear DG continuity follows `NOLIFA=0`, not `NOLICAT` (the DG-SWEM
   convention). Use `NOLICA=0` to turn off momentum advection.
-- The DG path has no tidal potential or atmospheric pressure in the pressure
-  gradient, so use `NTIP=0` and `NWS=0`. Boundary type 52 is also unsupported.
+- Meteorological forcing works with DG: `Mom_Eqs_New_NC` adds atmospheric
+  pressure (`PR2`) to the DG pressure gradient, and wind stress enters as in
+  GWCE (tested with NWS=8 and NWS=12). Tidal potential (`TiP2`) is added the same
+  way but has not been tested with DG, so the test cases use `NTIP=0`. Boundary
+  type 52 is unsupported.
+- Natural land boundaries (IBTYPE 20/21) depend on the GWCE to impose zero normal
+  flow, so with `DG_CONT` momentum left the normal velocity free. Wind then drove
+  flow into walls at nodes whose edges are all land edges until it blew up
+  (`tests/dgcg/cases/islands`). `initializeBoundaries` (`src/mesh.F`) now maps
+  20→0 and 21→1 in `LBCODEI` under `DG_CONT`, including the no-slip rule at sharp
+  corners. `ADCIRC_DG_NATURALLAND=1` restores the natural condition. A land
+  segment listed twice, as in the original islands mesh, makes the essential
+  condition rotate the same node twice and blows up at the first step.

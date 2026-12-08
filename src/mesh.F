@@ -1767,7 +1767,7 @@
 !     fort.15 control file, including ANGINN.
 !     ------------------------------------------------------------------
       subroutine initializeBoundaries()
-      use global, only : nbfr, c2ddi, ifsprots
+      use global, only : nbfr, c2ddi, ifsprots, dg_cont
       USE ADC_CONSTANTS, only: pi
       use boundaries
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
@@ -1795,6 +1795,9 @@
       logical :: calctheta    ! .true. if theta is to be calculated at a flux boundary node
       real(8) :: ZNGFicNodeDist,ZNGFicNodeDistTemp
       logical :: ibtype52 = .false.
+      logical :: LandEssential ! DG_CONT: impose IBTYPE 20/21 as 0/1
+      character(len=8) :: envVal
+      integer :: envStat
       real(8) :: delx,dely
       real(8) :: slamrI, slamrK, slamrJ, sfearI, sfearJ, sfearK
 
@@ -1803,6 +1806,13 @@
       !
       ! initialization
       write(exeTerm9973,9973)
+      call get_environment_variable('ADCIRC_DG_NATURALLAND', envVal,
+     &                              status=envStat)
+      LandEssential = .not.((envStat.eq.0).and.(trim(envVal).eq.'1'))
+      IF (DG_CONT.AND.LandEssential) THEN
+         call logMessage(ECHO,'DG_CONT: land boundaries with IBTYPE '//
+     &      '20/21 impose zero normal velocity as IBTYPE 0/1.')
+      ENDIF
       !
       write(scratchMessage,1852) nope
 1852  format('Total number of elevation boundary forcing segments :',
@@ -2399,13 +2409,23 @@
                ! as an interim measure, I am making this boundary type
                ! modification a 2DDI-only feature.
                LBCODEI(JGW)=IBTYPE(K)
+               ! DG continuity: natural no-normal-flow land boundaries (20, 21)
+               ! rely on the GWCE to impose zero normal flow weakly. With DG_CONT
+               ! there is no GWCE and the DG land edges carry zero flux, so impose
+               ! zero normal velocity in momentum as for IBTYPE 0 and 1 (including
+               ! no-slip at sharp corners below). ADCIRC_DG_NATURALLAND=1 keeps
+               ! the natural condition.
+               IF (DG_CONT.AND.LandEssential) THEN
+                  IF(IBTYPE(K).EQ.20) LBCODEI(JGW)=0
+                  IF(IBTYPE(K).EQ.21) LBCODEI(JGW)=1
+               ENDIF
                if (C2DDI.eqv..true.) then
                   IF((COSTHETA.GT.COSTSET).AND.(CROSS.GT.0.0)) THEN
-                     IF(IBTYPE(K).EQ.0) LBCODEI(JGW)=10
-                     IF(IBTYPE(K).EQ.1) LBCODEI(JGW)=11
-                     IF(IBTYPE(K).EQ.2) LBCODEI(JGW)=12
-                     IF(IBTYPE(K).EQ.3) LBCODEI(JGW)=13
-                     IF((IBTYPE(K).GE.0).AND.(IBTYPE(K).LE.3)) THEN
+                     IF(LBCODEI(JGW).EQ.0) LBCODEI(JGW)=10
+                     IF(LBCODEI(JGW).EQ.1) LBCODEI(JGW)=11
+                     IF(LBCODEI(JGW).EQ.2) LBCODEI(JGW)=12
+                     IF(LBCODEI(JGW).EQ.3) LBCODEI(JGW)=13
+                     IF((LBCODEI(JGW).GE.10).AND.(LBCODEI(JGW).LE.13)) THEN
                         WRITE(16,1856) NBVI,THETA
  1856                   FORMAT(2X,i0,4X,'THE INNER ANGLE = ',F8.2,1X,
      &                    'TANGENTIAL SLIP WILL BE ZEROED')
