@@ -929,6 +929,12 @@ C        Remove the normal component of the load vector at the condensed nodes
 Csb...
          VCOEFXY = DTO2*(TKM(3,I) - CorifA)
          VCOEFYX = DTO2*(TKM(3,I) + CorifA)
+         IF (I.EQ.trace_node) THEN
+            WRITE(*,'(A,4ES12.4)') ' TRACE   H1,H2; fric dt/2*TK ',
+     &        H1(I), H2(I), VCOEFXX, VCOEFYY
+            IF ((NWS.NE.0).OR.(NRS.NE.0)) WRITE(*,'(A,2ES12.4)')
+     &        ' TRACE   dU wind            ', WSX, WSY
+         ENDIF
       
 C...     WJP: Use the spatial gradients of the baroclinic pressure
 C        gradient and momentum dispersion terms from a 3D ocean model

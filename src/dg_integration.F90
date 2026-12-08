@@ -1231,7 +1231,11 @@ contains
 !$omp simd
             do I = 1, MNP
                if ((node_area(i) > 0) ) then
-                  eta2(i) = node_ze(i)/node_area(i)
+                  ! The wet-element average of linear vertex values can put the
+                  ! nodal depth at or below zero next to steep elements. Momentum
+                  ! divides wind stress by H = DP + ETA2 and Manning friction
+                  ! uses H**(1/3), so keep the nodal depth >= H0 (dry threshold).
+                  eta2(i) = max(node_ze(i)/node_area(i), H0 - dp(i))
                else
                   eta2(i) = H0 - dp(i)
                   nodecode(i) = 0

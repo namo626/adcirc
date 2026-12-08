@@ -182,3 +182,12 @@ python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4
   corners. `ADCIRC_DG_NATURALLAND=1` restores the natural condition. A land
   segment listed twice, as in the original islands mesh, makes the essential
   condition rotate the same node twice and blows up at the first step.
+- Nodal depth floor: `WRITE_RESULTS` floors nodal `ETA2` at `H0 - DP`. Next to
+  steep elements (e.g. a one-element cliff), a wet element's linear surface can
+  sit below the bed at a vertex, so the wet-element average gave
+  `H2 = DP + ETA2` ≈ 0 or < 0. Momentum divides wind stress by `H1`/`H2`, so a
+  node re-wetting with `H1` ≈ 0 jumped to 100+ m/s in one step and tripped the
+  mass-violation abort (Galveston subdomain of the Ike run; synthetic
+  cliff/plateau reproducer with tide plus rotating wind). Manning friction also
+  uses `H**(1/3)`. The floor only acts at nodes already flagged dry, so the
+  standard cases are bitwise unchanged.
