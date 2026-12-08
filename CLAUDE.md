@@ -65,7 +65,7 @@ of 5 or 6 also enables DG, with constant or R-CLIPER rain via
 | Slope limiter ΛΠ_h | `SLOPELIMITER` |
 | Pressure-jump term in eq. (4) → nodal `jumpX/jumpY` | `jump_EDGE_HYDRO` |
 | DG → nodal `ETA2` (area-weighted average) and `NODECODE` | `WRITE_RESULTS` |
-| Exact elevation at ocean boundary nodes for the pressure gradient | `computeOceanPressure` (writes `PETA1/PETA2` and then overwrites `ETA2`) |
+| Exact elevation at ocean boundary nodes for the pressure gradient | `computeOceanPressure` (overwrites `ETA2` at elevation-specified nodes) |
 | Elementwise ∇_h ζ_h and the jump term in momentum | `src/momentum.F: Mom_Eqs_New_NC` (uses `ze_nodal`, then adds `3*dt*g*jumpX/Y` to `MOM_LV_X/Y` before the `TotalArea` normalization) |
 | Element-based MPI halo exchange | `src/messenger_elem.F90` (`updater_elem_mod`); nodal exchange stays in `messenger.F` |
 | Domain decomposition for DG element/edge data | `prep/decomp.F`, `prep/prep.F`, `prep/adcprep.F` (`DG_CONT` branches) |

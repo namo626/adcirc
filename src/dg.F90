@@ -506,7 +506,7 @@ CONTAINS
       use mod_sizes, only: myproc, mnffr
       USE GLOBAL, only: ftiminc, eta2, efa, emo, noff, h2, &
                         qnin1, qnam, qnph, qnin2, qtime1, h0, ifwind, nbfr, nffr, &
-                        nstae, nstav, corif, xel, xev, yel, yev, nne, nnv,  peta1, peta2, &
+                        nstae, nstav, corif, xel, xev, yel, yev, nne, nnv, &
                         IM, nolica, nolicat, nolifa, ihot, statim
       USE NodalAttributes, ONLY: STARTDRY, FRIC, GeoidOffset, &
                                  LoadGeoidOffset, LoadManningsN, ManningsN
@@ -1840,8 +1840,6 @@ CONTAINS
       !H2 = eta2 + dp
 
       NOFF = WDFLG
-      peta2 = 0.D0
-      peta1 = 0.D0
 
       call modal_to_nodal(ze(:,:,1), ze_nodal(:,:,2))
       call modal_to_nodal(ze(:,:,1), ze_nodal(:,:,1))

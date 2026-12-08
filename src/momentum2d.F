@@ -190,7 +190,7 @@ C*******************************************************************************
      &  IPERCONN, VIDispDXOH, VIDispDYOH, IFSFM, CAliDisp,
      &  usingDynamicWaterLevelCorrection, windlim,
      &  dynamicWaterLevelCorrection1, dynamicWaterLevelCorrection2, H0,
-     &  ilump, H1, H2, dg_cont, peta1, peta2
+     &  ilump, H1, H2, dg_cont
 #ifdef CMPI
      &  , dumy1
 #endif
@@ -349,8 +349,13 @@ Corbitt 120322: Localized Advection
          NC1=NODECODE(NM1)
          NC2=NODECODE(NM2)
          NC3=NODECODE(NM3)
-         !NCELE=NC1*NC2*NC3*NOFF(IE)
-         NCELE=NOFF(IE)
+         IF (DG_CONT) THEN
+            ! DG: assemble over every wet element (NOFF = elemental
+            ! wet/dry flag); NODECODE is only an output flag here.
+            NCELE=NOFF(IE)
+         ELSE
+            NCELE=NC1*NC2*NC3*NOFF(IE)
+         ENDIF
          U1N1=UU1(NM1)
          U1N2=UU1(NM2)
          U1N3=UU1(NM3)

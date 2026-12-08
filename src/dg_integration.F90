@@ -1216,7 +1216,7 @@ contains
 
 !.....Use appropriate modules
 
-            use GLOBAL, only: etamax, eta2, h0
+            use GLOBAL, only: eta2, h0
             use MESH, only: NM, AREAS, dp
             use mod_sizes, only: MNP
             use dg, only : el_count, eletab, ze, hb
@@ -1265,7 +1265,6 @@ contains
                   eta2(i) = H0 - dp(i)
                   nodecode(i) = 0
                end if
-               etamax(i) = max(etamax(i), eta2(i))
                if (eta2(i) + dp(i) > h0 + 1e-5) then
                   nodecode(i) = 1
                else
@@ -1317,14 +1316,14 @@ contains
 !--------------------------------------
 !     Compute the elevation at the ocean boundary nodes specifically
 !     for use in computing the barotropic pressure in the momentum equations.
-!     Note that ETA2 from DG itself is not changed, but the pressure terms
-!     requires exact values at the ocean boundary (and not just weak enforcement).
+!     The pressure terms require exact values at the ocean boundary (and
+!     not just the weakly enforced DG values).
 !--------------------------------------
-!     Modifies: PETA1, PETA2 - these are ETA1 and ETA2 except that the
-!               ocean boundary terms are exact as given
+!     Modifies: ETA2 at the elevation-specified nodes NBD(1:NETA), which
+!               are overwritten with the specified elevation at timeh
 !******************************************************************************
          subroutine computeOceanPressure(timeh, forceFlag)
-            use global, only: peta1, peta2, PER, FACE, FF, EMO, EFA, rampElev, &
+            use global, only: PER, FACE, FF, EMO, EFA, rampElev, &
                               nbfr, AMIG, ETA2, ESBIN1, ESBIN2
             use boundaries, only: NETA, NBD, NOPE
             use mesh, only: NM
@@ -1338,25 +1337,18 @@ contains
 
 !.....If we have fort.19
             if ((NBFR == 0) .and. (NOPE > 0)) then
-               PETA1(:) = PETA2(:)
-               PETA2(:) = ETA2(:)
-
                do I = 1, NETA
                   NBDI = NBD(I)
-                  PETA2(NBDI) = rampdg*(ESBIN1(I) + ETRATIO*(ESBIN2(I) - ESBIN1(I)))
+                  ETA2(NBDI) = rampdg*(ESBIN1(I) + ETRATIO*(ESBIN2(I) - ESBIN1(I)))
                end do
 
             else
 
 !.....Else if we use periodic elevation BC
 
-               ! Save the current state and set it to ETA2 initially
-               Peta1(:) = Peta2(:)
-               Peta2(:) = ETA2(:)
-
                ! Zero the elevation-specified nodes
                do J = 1, NETA
-                  PETA2(NBD(J)) = 0.d0
+                  ETA2(NBD(J)) = 0.d0
                end do
 
                !Compute the elevation-specified values at timeh
@@ -1371,18 +1363,16 @@ contains
                   do I = 1, NETA
                      ARG = ARGJ - EFA(J, I)
                      NBDI = NBD(I)
-                     PETA2(NBDI) = PEta2(NBDI) + EMO(J, I)*RFF*cos(ARG)
+                     ETA2(NBDI) = ETA2(NBDI) + EMO(J, I)*RFF*cos(ARG)
                   end do
                end do
 
             end if
             if (LoadGeoidOffset) then
                do I = 1, NETA
-                  PETA2(NBD(I)) = PETA2(NBD(I)) + GeoidOffset(NBD(I))
+                  ETA2(NBD(I)) = ETA2(NBD(I)) + GeoidOffset(NBD(I))
                end do
             end if
-            ETA2(:) = PETA2(:)
-
 
          end subroutine computeOceanPressure
 
