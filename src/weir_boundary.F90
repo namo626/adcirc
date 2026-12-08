@@ -21,9 +21,8 @@
 !-----------------------------------------------------------------------
 ! WEIR_BOUNDARY.F
 !   Written by Zachary Cobell, 2013/01/04
-!              The Water Institute
-!              zcobell@thewaterinstitute.org
-!              (225)421-2761
+!              ICEYE
+!              zach.cobell@iceye.com
 !
 !   CONTAINS THE NEW ROUTINES FOR THE SPECIFICATION OF TIME VARYING WEIRS AND
 !   LAND BOUNDARY CONDITIONS. ALL TYPE 3,13,23,4,24,64,5,25 BOUNDARY CONDITIONS
@@ -125,7 +124,7 @@ end module WEIR
 !  CALCULATE THE ELEVATIONS THROUGHOUT THE SIMULATION
 !-----------------------------------------------------------------------
 module TIME_VARYING_WEIR_BOUNDARY
-   use SIZES, only: MYPROC, LOCALDIR, GLOBALDIR
+   use MOD_SIZES, only: MYPROC, LOCALDIR, GLOBALDIR
    use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
    use mod_logging, only: logMessage, allMessage, ScreenMessage, &
                           t_log_scope, init_log_scope, ERROR, INFO, ECHO, &
@@ -245,17 +244,17 @@ contains
 
       if ((NFLUXIB == 1) .or. (NFLUXIBP == 1) .or. (NFLUXB == 1)) then
 
-         !                   !...Allocate the new weir arrays at both time levels
+         !...Allocate the new weir arrays at both time levels
          call ALLOCATE_WEIRS()
 
-         !                   !...Parse the time varying weir file on the local processor
+         !...Parse the time varying weir file on the local processor
          if (found_tvw_nml) then
             call PARSE_TIME_VARYING_WEIR_INFO()
          end if
 
       end if
 
-      !               !...Set the minimum water depth above weir to appply weir formula along vertical element walls
+      !...Set the minimum water depth above weir to appply weir formula along vertical element walls
       BARMIN64 = 1.2d0*H0 ! This is equivalent to HOFF in wetdry.F
       BARMIN64_NOSUBM = 1.2d0*H0
       BARMIN64_SUBM = 1.2d0*H0
@@ -606,9 +605,9 @@ contains
 
       !...............COMPUTE THE NEW BOUNDARY HEIGHT
       if (present(BARHT_START)) then
-         !                   !...Schedule style boundaries specify
-         !                   !   their own initial elevation, so dont use
-         !                   !   the elevation in the fort.14 weirs
+         !...Schedule style boundaries specify
+         !   their own initial elevation, so dont use
+         !   the elevation in the fort.14 weirs
          BAR_DZ = BARHT_START - BARHT_FINAL(MYIDX)
          BAR_START = BARHT_START
       else
@@ -641,12 +640,12 @@ contains
       !               PREVAILING GROUND. CHECK NODE ACROSS BOUNDARY AS WELL AS LOCAL NODE
       DEPTH = max(-DP(NBV(MYIDX)), -DP(IBCONN(MYIDX)))
       if (BAR_HEIGHT < DEPTH) then
-         !                   !...WE'RE TOO LOW, SHUT DOWN BARRIER, SET TO MINIMUM
+         !...WE'RE TOO LOW, SHUT DOWN BARRIER, SET TO MINIMUM
          if (BAR_VARYTYPE(MYIDX) == 3) then
             BAR_HEIGHT = DEPTH
          else
             if (BARHT_FINAL(MYIDX) >= DEPTH) then
-               !                           !...SET TO USER SPECIFIED MIN
+               !...SET TO USER SPECIFIED MIN
                BAR_HEIGHT = BARHT_FINAL(MYIDX)
             else
 #ifdef CMPI
@@ -820,7 +819,7 @@ contains
          select case (int(BAR_SCHEDULE(MYIDX)% &
                           SECTION(MYSEC)%BARHT_FINAL))
          case (-99990)
-            !                           !...Set to fort.14 nodal elevation
+            !...Set to fort.14 nodal elevation
             select case (LBCODEI(MYIDX))
             case (3, 13, 23)
                BARHT_FINAL(MYIDX) = -DP(NNBB1)
@@ -830,7 +829,7 @@ contains
                   min(-DP(NNBB1), -DP(NNBB2))
             end select
          case (-99991)
-            !                           !...Add BARHT_DELTA to present height
+            !...Add BARHT_DELTA to present height
             select case (LBCODEI(MYIDX))
             case (3, 13, 23)
                BARHT_FINAL(MYIDX) = &
@@ -845,7 +844,7 @@ contains
                   BARHT_DELTA
             end select
          case (-99992)
-            !                           !...Subtract BARHT_DELTA from present height
+            !...Subtract BARHT_DELTA from present height
             select case (LBCODEI(MYIDX))
             case (3, 13, 23)
                BARHT_FINAL(MYIDX) = &
@@ -860,7 +859,7 @@ contains
                   BARHT_DELTA
             end select
          case (-99993)
-            !                           !...Set to weir elevation in fort.14
+            !...Set to weir elevation in fort.14
             select case (LBCODEI(MYIDX))
             case (3, 13, 23)
                BARHT_FINAL(MYIDX) = BARLANHT(MYIDX)
@@ -979,7 +978,7 @@ contains
 
       use GLOBAL, only: ITHS, DTDP, IHOT, tvw_file
       use mod_io, only: openFileForRead
-      use SIZES, only: INPUTDIR
+      use MOD_SIZES, only: INPUTDIR
       use BOUNDARIES, only: LBCODEI, NBV, IBCONN
 
       implicit none
@@ -1711,7 +1710,8 @@ module WEIR_FLUX
              COMPUTE_INTERNAL_BOUNDARY_FLUX, &
              COMPUTE_CROSS_BARRIER_PIPE_FLUX, &
              COMPUTE_INTERNAL_BOUNDARY64_FLUX, &
-             SET_SUBMERGED64_AT
+             SET_SUBMERGED64_AT, UPDATE_INTERNAL_BARRIER_CREST, &
+             RESTART_VEW64_FLUXES
 
    !-----------------------------------------------------------------------
 contains
@@ -1765,6 +1765,29 @@ contains
 
    !-----------------------------------------------------------------------
    !     S U B R O U T I N E
+   !       U P D A T E _ I N T E R N A L _ B A R R I E R _ C R E S T
+   !-----------------------------------------------------------------------
+   !  The crest of an internal barrier entry at TIMELOC (time-varying weirs),
+   !  as COMPUTE_INTERNAL_BOUNDARY_FLUX sets it, without the flux. Used for
+   !  the IBTYPE 4/24 pairs solved at the new time level (WEIR_PAIRS).
+   !-----------------------------------------------------------------------
+   subroutine UPDATE_INTERNAL_BARRIER_CREST(I, TIMELOC)
+      use BOUNDARIES, only: BARINHT
+      use GLOBAL, only: TVW
+      implicit none
+      integer, intent(IN) :: I
+      real(8), intent(IN) :: TIMELOC
+      if (INT_TVW) then
+         if (BAR_DEG(I)) then
+            call COMPUTE_BARRIER_HEIGHT(I, TIMELOC, BARINHT1(I), BARINHT2(I))
+         end if
+         TVW(NBV(I)) = BARINHT2(I) - BARINHT(I)
+      end if
+   end subroutine UPDATE_INTERNAL_BARRIER_CREST
+   !-----------------------------------------------------------------------
+
+   !-----------------------------------------------------------------------
+   !     S U B R O U T I N E
    !       C O M P U T E _ I N T E R N A L _ B O U N D A R Y _ F L U X
    !-----------------------------------------------------------------------
    !     THIS SUBROUTINE CONTAINS THE CALCULATIONS OF OVERTOPPING FLUX
@@ -1776,8 +1799,9 @@ contains
       BARRIER_INDEX, BOUNDARYNODE, BOUNDARY, TIMELOC, FLUX)
 
       use BOUNDARIES, only: BARINCFSB, BARINCFSP, &
-                            NVELL, IBCONN, BARINHT
-      use GLOBAL, only: NIBNODECODE, TVW, NODECODE
+                            NVELL, IBCONN, BARINHT, CSII, SIII
+      use GLOBAL, only: NIBNODECODE, TVW, NODECODE, UU1, VV1
+      use WEIR_PAIRS, only: WEIR_TOTAL_HEAD
       implicit none
       integer, intent(IN), target :: BARRIER_INDEX
       integer, intent(IN), target :: BOUNDARY
@@ -1791,6 +1815,7 @@ contains
       integer, pointer :: I, J, K
       real(8) :: RBARWL1, RBARWL2
       real(8) :: RBARWL1F, RBARWL2F
+      real(8) :: RBARWE1, RBARWE2, VN
 
       LOG_SCOPE_TRACED("COMPUTE_INTERNAL_BOUNDARY_FLUX", WEIR_BOUNDARY_TRACING)
 
@@ -1863,8 +1888,22 @@ contains
       RBARWL1 = ETA2(NNBB1) - BARINHT2(I)
       RBARWL2 = ETA2(NNBB2) - BARINHT2(I)
 #endif
-      RBARWL1F = 2.d0*RBARWL1/3.d0
-      RBARWL2F = 2.d0*RBARWL2/3.d0
+      !..............With WEIR_TOTAL_HEAD, each side reads its total head: its
+      !              level above the crest plus the velocity head of its velocity
+      !              toward the weir at time level n (this entry's outward normal
+      !              on this side, its reverse on the other side). The levels
+      !              still decide the direction and whether a side can spill; the
+      !              receiving side's level is used as is in the formula.
+      RBARWE1 = RBARWL1
+      RBARWE2 = RBARWL2
+      if (WEIR_TOTAL_HEAD) then
+         VN = max(UU1(NNBB1)*CSII(I) + VV1(NNBB1)*SIII(I), 0.d0)
+         RBARWE1 = RBARWL1 + VN*VN/(2.d0*G)
+         VN = max(-(UU1(NNBB2)*CSII(I) + VV1(NNBB2)*SIII(I)), 0.d0)
+         RBARWE2 = RBARWL2 + VN*VN/(2.d0*G)
+      end if
+      RBARWL1F = 2.d0*RBARWE1/3.d0
+      RBARWL2F = 2.d0*RBARWE2/3.d0
       FLUX = 0.d0
 
       if ((RBARWL1 < 0.d0) .and. (RBARWL2 < 0.d0)) then
@@ -1891,7 +1930,7 @@ contains
                FLUX = 0.0d0
             else
                FLUX = -RampIntFlux*RBARWL2*BARINCFSB(I)* &
-                      (2.d0*G*(RBARWL1 - RBARWL2))**0.5d0
+                      (2.d0*G*(RBARWE1 - RBARWL2))**0.5d0
             end if
          else
             !..................OUTWARD SUPERCRITICAL FLOW -> CASE 4
@@ -1920,7 +1959,7 @@ contains
                FLUX = 0.0d0
             else
                FLUX = RampIntFlux*RBARWL1*BARINCFSB(I)* &
-                      (2.0d0*G*(RBARWL2 - RBARWL1))**0.5d0
+                      (2.0d0*G*(RBARWE2 - RBARWL1))**0.5d0
                NIBNODECODE(NNBB1) = 1
             end if
          else
@@ -1991,9 +2030,9 @@ contains
       NNBB2 = IBCONN(I) ! GLOBAL NODE NUMBER ON OPPOSITE SIDE OF BARRIER
       FLOWDIR = 0 ! DIRECTION OF FLOW
 
-      !               ! Check if the node ids on both sides of the barrier are valid
-      !               ! Either of them can be invalid ocasionally but not always
-      !               ! when the barrier is splitted for paralell computation
+      ! Check if the node ids on both sides of the barrier are valid
+      ! Either of them can be invalid ocasionally but not always
+      ! when the barrier is splitted for paralell computation
       if ((NNBB1 <= 0) .or. (NNBB2 <= 0)) then
          ISSUBMERGED64(I) = 0
          if (NNBB2 > 0) then
@@ -2099,9 +2138,9 @@ contains
          end if
       end if
 
-      !               ! Consider submerged if the water depth over the weir is greater than a threshold
-      !               ! and the averaged elemental water surface slope on the higher ground side is less
-      !               ! than a threshold
+      ! Consider submerged if the water depth over the weir is greater than a threshold
+      ! and the averaged elemental water surface slope on the higher ground side is less
+      ! than a threshold
       if (((ISSUBMP == 0 .and. RBARWLL >= BARMIN64_NOSUBM) .or. &
            (ISSUBMP == 1 .and. RBARWLL >= BARMIN64_SUBM)) .and. &
           (ETASLP <= BARSLIM64_ELEM)) then
@@ -2221,9 +2260,9 @@ contains
       NNBB2WN = 0 ! COUNT NUMBER OF WET NEIGHBORS
       FLOWDIR = 0 ! DIRECTION OF FLOW
 
-      !               ! Check if the node ids on both sides of the barrier are valid
-      !               ! Either of them can be invalid ocasionally but not always
-      !               ! when the barrier is splitted for paralell computation
+      ! Check if the node ids on both sides of the barrier are valid
+      ! Either of them can be invalid ocasionally but not always
+      ! when the barrier is splitted for paralell computation
       if ((NNBB1 <= 0) .or. (NNBB2 <= 0) .or. (I2 <= 0)) then
          FLUX = 0.d0
          return
@@ -2435,8 +2474,8 @@ contains
             else
                FLUX = RampIntFlux*RBARWL1*BARINCFSB(I)* &
                       (2.0d0*G*(RBARWL2 - RBARWL1))**0.5d0
-               !                       ! WRITE(*,*) "Receiving flux, subcritical"
-               !                       ! NIBNODECODE(NNBB1)=1
+               ! WRITE(*,*) "Receiving flux, subcritical"
+               ! NIBNODECODE(NNBB1)=1
             end if
          else
             !..................INWARD SUPERCRITICAL FLOW -> CASE 6
@@ -2446,8 +2485,8 @@ contains
             else
                FLUX = RampIntFlux*BARINCFSP(I)*RBARWL2F* &
                       (RBARWL2F*G)**0.5d0
-               !                       ! WRITE(*,*) "Receiving flux, supercritical"
-               !                       ! NIBNODECODE(NNBB1)=1
+               ! WRITE(*,*) "Receiving flux, supercritical"
+               ! NIBNODECODE(NNBB1)=1
             end if
          end if
       else
@@ -2483,6 +2522,10 @@ contains
       real(8) :: RBARWL2
 
       LOG_SCOPE_TRACED("COMPUTE_CROSS_BARRIER_PIPE_FLUX", WEIR_BOUNDARY_TRACING)
+
+      ! No flow unless one of the cases below applies. FLUX is intent(OUT),
+      ! so a value the caller set before the call does not count as defined.
+      FLUX = 0.d0
 
       NNBB1 = NBV(IDX) ! GLOBAL NODE NUMBER ON THIS SIDE OF BARRIER
       NNBB2 = IBCONN(IDX) ! GLOBAL NODE NUMBER ON OPPOSITE SIDE OF BARRIER
@@ -2711,5 +2754,125 @@ contains
 #endif
 
    !-----------------------------------------------------------------------
+   !-----------------------------------------------------------------------
+   !     S U B R O U T I N E
+   !       R E S T A R T _ V E W 6 4 _ F L U X E S
+   !-----------------------------------------------------------------------
+   !  Hot start: rebuild the over-wall fluxes of the IBTYPE=64 (VEW)
+   !  boundary entries, which are not stored in the hotstart file. Called
+   !  from HOTSTART before the first time step; on return QN1 and QN2 hold
+   !  the fluxes of the two time levels before the restart, as the time
+   !  step expects them before its QN0 <- QN1 <- QN2 shift.
+   !
+   !  The flux of a time level is computed from the water level of the
+   !  previous level. The hotstart file holds the last two levels
+   !  (ETA1 = n-1, ETA2 = n), so
+   !    QN2 (level n)   = flux(ETA1) * ramp(n), exact;
+   !    QN1 (level n-1) = flux of the level n-2 water level, which is not
+   !                      stored. It is extrapolated linearly from
+   !                      flux(ETA1) and flux(ETA2), or set to flux(ETA1)
+   !                      when either is zero or they differ in sign
+   !                      (e.g. across a change of submergence).
+   !  The fluxes are computed with the same routines as in the time step,
+   !  including the submergence flags; the wet/dry state of level n is used
+   !  for both levels.
+   !-----------------------------------------------------------------------
+   subroutine RESTART_VEW64_FLUXES(TIMELOC, RAMP_PREV, RAMP_CURR)
+      use GLOBAL, only: ETA1, QN1, QN2, NODECODE, NNODECODE
+      use BOUNDARIES, only: NBOU, NVELL, NVEL, ISSUBMERGED64
+      implicit none
+      real(8), intent(IN) :: TIMELOC !...time of the hot start
+      real(8), intent(IN) :: RAMP_PREV !...internal flux ramp at level n-1
+      real(8), intent(IN) :: RAMP_CURR !...internal flux ramp at level n
+      real(8), allocatable :: G1(:), G2(:), ETA2SAVE(:)
+      integer, allocatable :: NODECODESAVE(:)
+      real(8) :: RAMPSAVE, GX
+      logical :: TVWSAVE
+      integer :: I
+
+      LOG_SCOPE_TRACED("RESTART_VEW64_FLUXES", WEIR_BOUNDARY_TRACING)
+
+      allocate (G1(NVEL), G2(NVEL))
+      G1 = 0d0
+      G2 = 0d0
+
+      !...Unramped fluxes; no time-varying weir updates while rebuilding
+      RAMPSAVE = RAMPINTFLUX
+      RAMPINTFLUX = 1d0
+      TVWSAVE = INT_TVW
+      INT_TVW = .false.
+
+      !...Wet/dry state of the hot start: HOTSTART reads it into NNODECODE,
+      !   and NODECODE is set from it only in the first time step. The flux
+      !   routines test NODECODE, which here still holds its initial value,
+      !   so that dry nodes would pass weir flow.
+      NODECODESAVE = NODECODE
+      NODECODE = NNODECODE
+
+      !...Flux from the level n-1 water level
+      ETA2SAVE = ETA2
+      ETA2 = ETA1
+      ISSUBMERGED64 = 0
+      call FLUXES64(G1)
+      !...Flux from the level n water level
+      ETA2 = ETA2SAVE
+      call FLUXES64(G2)
+
+      RAMPINTFLUX = RAMPSAVE
+      INT_TVW = TVWSAVE
+      NODECODE = NODECODESAVE
+
+      do I = 1, NVEL
+         if (LBCODEI(I) /= 64) cycle
+         QN2(I) = RAMP_CURR*G1(I)
+         GX = G1(I)
+         if (G1(I)*G2(I) > 0d0) then
+            GX = 2d0*G1(I) - G2(I)
+            if ((GX >= 0d0) .neqv. (G1(I) >= 0d0)) GX = G1(I)
+         end if
+         QN1(I) = RAMP_PREV*GX
+      end do
+
+   contains
+
+      !...Submergence flags and fluxes of all IBTYPE=64 entries, as in TIMESTEP
+      subroutine FLUXES64(G)
+         real(8), intent(INOUT) :: G(:)
+         integer :: II, J, K
+         II = 0
+         do K = 1, NBOU
+            select case (LBCODEI(II + 1))
+            case (4, 24, 5, 25)
+               II = II + NVELL(K)*2
+            case (64)
+               do J = 1, NVELL(K)
+                  II = II + 1
+                  call SET_SUBMERGED64_AT(II, J, K, TIMELOC)
+               end do
+               II = II + NVELL(K)
+            case DEFAULT
+               II = II + NVELL(K)
+            end select
+         end do
+         II = 0
+         do K = 1, NBOU
+            select case (LBCODEI(II + 1))
+            case (64)
+               do J = 1, NVELL(K)*2
+                  II = II + 1
+                  call COMPUTE_INTERNAL_BOUNDARY64_FLUX(II, J, K, TIMELOC, G(II))
+               end do
+            case (4, 24, 5, 25)
+               II = II + NVELL(K)*2
+            case DEFAULT
+               II = II + NVELL(K)
+            end select
+         end do
+      end subroutine FLUXES64
+
+      !-----------------------------------------------------------------------
+   end subroutine RESTART_VEW64_FLUXES
+   !-----------------------------------------------------------------------
+
 end module WEIR_FLUX
 !-----------------------------------------------------------------------

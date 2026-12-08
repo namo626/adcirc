@@ -18,7 +18,7 @@ if(NOT BUILD_ASWIP)
 endif()
 
 set(ASWIP_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/sizes.F
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/sizes.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/constants.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/terminate.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/io.F90
@@ -43,6 +43,10 @@ set(ASWIP_SOURCES
 if(NETCDF_WORKING)
   set(ASWIP_SOURCES ${ASWIP_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/src/owiwind_netcdf.F
                     ${CMAKE_CURRENT_SOURCE_DIR}/src/netcdf_error.F90)
+endif()
+
+if(XDMF_WORKING)
+  set(ASWIP_SOURCES ${ASWIP_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/src/xdmf_api.F90)
 endif()
 
 add_executable(aswip ${ASWIP_SOURCES})

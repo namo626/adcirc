@@ -76,15 +76,20 @@ C                        integrated lateral viscosity coefficient             *
 C - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *
 C   See header.f for a summary history of code modifications.                 *
 C******************************************************************************
-      module momentum
+      module momentum2d
       use mod_logging, only : allMessage, logMessage,
-     &   DEBUG, INFO, WARNING, ERROR, t_log_scope
+     &   DEBUG, INFO, WARNING, ERROR
       implicit none
+
+      private
 
       real(8),allocatable :: auv(:,:) ! WJP allowing for the case auv11 ~= auv22
       real(8),allocatable :: auv11(:), auv12(:)! For the pc subroutine
       real(8) :: dto2  ! time step divided by 2.0
       real(8) :: go2   ! gravitational acceleration divided by 2.0
+      integer, allocatable :: flgNodesMultipliedByTotalArea(:)
+
+      public :: init2DMomentumEq, solve2DMomentumEq, mom_eqs_new_nc
 
       contains
 
@@ -96,8 +101,8 @@ C******************************************************************************
 !----------------------------------------------------------------------
 !     Allocates arrays and initializes constants.
 !----------------------------------------------------------------------
-      subroutine initMomentumEq()
-      use sizes, only : mnp, mne
+      subroutine init2DMomentumEq()
+      use mod_sizes, only : mnp
       use global, only : dt
       USE ADC_CONSTANTS, only: g
       implicit none
@@ -107,8 +112,12 @@ C******************************************************************************
       dto2=dt/2.d0
       go2 = g/2.d0
 
+C     Allocate array for VEW1D (moved from global.F ALLOC_MAIN10)
+      allocate(flgNodesMultipliedByTotalArea(mnp))
+      flgNodesMultipliedByTotalArea = 0
+
 !----------------------------------------------------------------------
-      end subroutine initMomentumEq
+      end subroutine init2DMomentumEq
 !----------------------------------------------------------------------
 
 !----------------------------------------------------------------------
@@ -117,32 +126,32 @@ C******************************************************************************
 !----------------------------------------------------------------------
 !     Allocates arrays and initializes constants.
 !----------------------------------------------------------------------
-      subroutine solveMomentumEq(it)
+      subroutine solve2DMomentumEq(IT, TimeLoc)
       use global, only : C2DDI, CME_New_NC, CME_New_C1, CME_New_C2,
      &   CPRECOR, UU2, VV2, QX2, QY2
 #ifdef CMPI
-     & , DUMY1
+      use global, only: DUMY1
       use messenger, only: updater
 #endif
-      integer, intent(in) :: it
-      IF (C2DDI) THEN
-         IF (CME_New_NC) THEN
-            CALL Mom_Eqs_New_NC(it)
-         ENDIF
-         IF ((CME_New_C1).OR.(CME_New_C2)) THEN
-            CALL Mom_Eqs_New_Conserv()
-         ENDIF
-         IF (CPRECOR) THEN
-            CALL Mom_Eqs_Non_Conserv_pc()
-         ENDIF
+      implicit none
+
+      integer, intent(in) :: IT
+      real(8), intent(in) :: TimeLoc
+
+      IF (CME_New_NC) THEN
+        CALL Mom_Eqs_New_NC(IT)
+      ELSEIF ((CME_New_C1).OR.(CME_New_C2)) THEN
+        CALL Mom_Eqs_New_Conserv()
+      ELSEIF(CPRECOR) THEN
+        CALL Mom_Eqs_Non_Conserv_pc()
+      ENDIF
 C...  If running in parallel, update velocities & fluxes on all processors
 #ifdef CMPI
-         CALL UPDATER(UU2,VV2,DUMY1,2)
-         CALL UPDATER(QX2,QY2,DUMY1,2)
+      CALL UPDATER(UU2,VV2,DUMY1,2)
+      CALL UPDATER(QX2,QY2,DUMY1,2)
 #endif
-      ENDIF
 !----------------------------------------------------------------------
-      end subroutine solveMomentumEq
+      end subroutine solve2DMomentumEq
 !----------------------------------------------------------------------
 
 
@@ -173,14 +182,15 @@ C*******************************************************************************
       USE GLOBAL, ONLY : UU2, VV2, QX2, QY2, ALPHAL, CBaroclinic, C3D, IDEN,
      &  CME_AreaInt_Corr, CME_AreaInt_Orig, CME_LS_IBPQ, CME_LS_IBPSQ,
      &  CME_LS_IBPSV, CSmag_Eh, Smag_Comp_Flag, CTIP, DT, CME_LS_IBPV,
-     &  IFNLCT, IFNLFA, IFWIND, NRS, NWS, SMAG_LOWER_LIM,SMAG_UPPER_LIM,
+     &  IFNLCT, IFNLTG, IFNLFA, IFWIND, NRS, NWS, SMAG_LOWER_LIM,
+     &  SMAG_UPPER_LIM,
      &  NODECODE, NOFF, UU1, VV1, ETA2, ETA1, QX1, QX2, QY1, PR1, PR2,
      &  TiP1, TiP2, WSX2, WSY2, TK, CORIF, WSX1, WSY1, VIDBCPDXOH,
-     &  VIDBCPDYOH, QN2, MOM_LV_X, MOM_LV_Y, TKM, NPERSEG, NNPERBC, 
-     &  IPERCONN, VIDispDXOH, VIDispDYOH, IFSFM, adcirc_norm2, CAliDisp,
+     &  VIDBCPDYOH, QN2, MOM_LV_X, MOM_LV_Y, TKM, NPERSEG, NNPERBC,
+     &  IPERCONN, VIDispDXOH, VIDispDYOH, IFSFM, CAliDisp,
      &  usingDynamicWaterLevelCorrection, windlim,
      &  dynamicWaterLevelCorrection1, dynamicWaterLevelCorrection2, H0,
-     &  flgNodesMultipliedByTotalArea, ilump, H1, H2, dg_cont, peta1, peta2
+     &  ilump, H1, H2, dg_cont, peta1, peta2
 #ifdef CMPI
      &  , dumy1
 #endif
@@ -201,7 +211,7 @@ C----- END DW
      &     LoadCondensedNodes, CondensedNodes, NCondensedNodes,
      &     ListCondensedNodes, NListCondensedNodes,
      &     NNodesListCondensedNodes
-      USE SUBDOMAIN, ONLY : subdomainOn, enforceBN, enforceUVOB, 
+      USE MOD_SUBDOMAIN, ONLY : subdomainOn, enforceBN, enforceUVOB, 
      &                       enforceUVCB
       USE SPONGELAYER
       USE WIND, ONLY: PRBCKGRND_MH2O, windLimiter
@@ -224,6 +234,8 @@ C... SB
       INTEGER NC1, NC2, NC3, NCEle, NCI
       INTEGER NBDI
       INTEGER NNFirst
+      INTEGER NWETCN                    ! wet members of a condensed group
+      REAL(8) A1CN, A2CN, A3CN, A4CN, MXCN, MYCN ! sums over its wet members
 
       REAL(8) ADVFAC, TRADVX, TRADVY, TRPX, TRPY, TRTA
       REAL(8) ADVF(3), XCE, YCE, DXK, DYK, UK, VK, WUP, TRUPX, TRUPY
@@ -249,6 +261,7 @@ C... SB
       REAL(8) SFacAvg, SFmxAvg, SFmyAvg, sfdxfac, sfdyfac 
       REAL(8) TEMP_LV_A1, TEMP_LV_A2, TEMP_LV_A3
       REAL(8) TEMP_LV_B1, TEMP_LV_B2, TEMP_LV_B3
+      REAL(8) TGS1, TGS2, TGS3, TGDU, TGDV, TGC
       REAL(8) U1N1, U1N2, U1N3, U1Avg
       REAL(8) U2N1, U2N2, U2N3
       REAL(8) U1AvgDU1DXA, U1AvgDV1DXA
@@ -778,6 +791,31 @@ C...  LATERAL VISCOUS TERMS
 C...  STILL NEED TO DIVIDE BY TOTAL AREA AROUND A NODE
      &             )
 
+C...  TAYLOR-GALERKIN STREAMLINE CORRECTION OF THE ADVECTIVE TERMS (NOLICA=2)
+C...  Stepping the advection forward from level n leaves a per-step error
+C...  of -(DT**2/2)(Ubar.grad)**2 u, a negative diffusion along the
+C...  streamlines that grows with u**2 DT. This block adds the second-order
+C...  Taylor-Galerkin (Lax-Wendroff) term back in its weak form,
+C...  -(DT**2/2)*integral((Ubar.grad phi_i)(Ubar.grad u)) dA, with the
+C...  element gradients the advection uses. TGS_i = Ubar.(FDX_i,FDY_i) is
+C...  2A Ubar.grad phi_i and TGDU = A (Ubar.grad) u, so the weak form is
+C...  -DT**2*TGS_i*TGDU/(4A). Times 3, the lumping weight the TotalArea
+C...  division assumes, the load is -0.75*DT**2*TGS_i*TGDU/A.
+         IF ((IFNLTG.EQ.1).AND.(IFNLCT.EQ.1)) THEN
+            TGS1=U1Avg*FDX1+V1Avg*FDY1
+            TGS2=U1Avg*FDX2+V1Avg*FDY2
+            TGS3=U1Avg*FDX3+V1Avg*FDY3
+            TGDU=U1AvgDU1DXA+V1AvgDU1DYA
+            TGDV=U1AvgDV1DXA+V1AvgDV1DYA
+            TGC=NCEle*DT*0.75d0*DT/AreaIE
+            TEMP_LV_A1=TEMP_LV_A1-TGC*TGS1*TGDU
+            TEMP_LV_A2=TEMP_LV_A2-TGC*TGS2*TGDU
+            TEMP_LV_A3=TEMP_LV_A3-TGC*TGS3*TGDU
+            TEMP_LV_B1=TEMP_LV_B1-TGC*TGS1*TGDV
+            TEMP_LV_B2=TEMP_LV_B2-TGC*TGS2*TGDV
+            TEMP_LV_B3=TEMP_LV_B3-TGC*TGS3*TGDV
+         ENDIF
+
 C... SB 2022-09-14
 C        For condensed nodes
 C        Remove the normal component of the load vector at the condensed nodes
@@ -982,7 +1020,7 @@ C...  AUV12=-AUV21)
 C      Specified essential normal flow and free tangential slip
          IF((LBCODEI(I).GE.0).AND.(LBCODEI(I).LE.9)) THEN
             VelNorm=-QN2(I)/H2(NBDI)
-            IF (abs(adcirc_norm2(TKM(:,NBDI))-sqrt(2d0)*TK(NBDI))
+            IF (abs(norm2(TKM(:,NBDI))-sqrt(2d0)*TK(NBDI))
      &          .lt.epsilon(H2(NBDI))) THEN
             ! WJP 03.6.2018 In the case of the symmetric matrix..
             ! Should be equivalent to the non-symmetric formula below
@@ -1127,6 +1165,11 @@ C     VEW: Sum front side values to back side
                   IF(ISSUBMERGED64(I).NE.0) THEN
                      NNBB1=NBV(I)     ! GLOBAL NODE NUMBER ON THIS SIDE OF BARRIER
                      NNBB2=IBCONN(I)  ! GLOBAL NODE NUMBER ON OPPOSITE SIDE OF BARRIER
+                      IF(LoadCondensedNodes.AND.
+     &                CONDENSEDNODES(NNBB1,1).NE.0) THEN
+                         NNBB2=NBV(I)     ! FLIP NNBB1 and NNBB2 IF NNBB1 BELONGS
+                         NNBB1=IBCONN(I)  ! TO A CONDENSED NODE GROUP.
+                      ENDIF
               
                      IF(NODECODE(NNBB1).NE.0.AND.NODECODE(NNBB2).NE.0) THEN
                         IF ((flgNodesMultipliedByTotalArea(NNBB1).eq.0).and.
@@ -1184,63 +1227,52 @@ C     VEW: Sum front side values to back side
       ENDIF
 
 C.... CONDENSED NODES: Summing up the values at condensed nodes
+C.... Only wet members (NODECODE.NE.0) take part, as in the GWCE.
       IF((LoadCondensedNodes).AND.(ILump.NE.0)) THEN
          DO K=1,NListCondensedNodes
-            I = ListCondensedNodes(K,1)
-            IF(I==0) CYCLE
-            IF((NODECODE(I).NE.0)) THEN
-               ! 1) Mutiply LHS & RHS by total area at Node I
-               IF ((flgNodesMultipliedByTotalArea(I).eq.0).and.
-     &             (TotalArea(I).ne.0.d0)) THEN
+            IF(ListCondensedNodes(K,1)==0) CYCLE
+            ! 1) Sum the area-weighted LHS & RHS of the wet members
+            NWETCN = 0
+            A1CN = 0.D0
+            A2CN = 0.D0
+            A3CN = 0.D0
+            A4CN = 0.D0
+            MXCN = 0.D0
+            MYCN = 0.D0
+            DO L=1,NNodesListCondensedNodes(K)
+               J = ListCondensedNodes(K,L)
+               IF(NODECODE(J).EQ.0) CYCLE
+               NWETCN = NWETCN + 1
+               IF ((flgNodesMultipliedByTotalArea(J).eq.0).and.
+     &            (TotalArea(J).ne.0.d0)) THEN
                   IF (CME_AreaInt_Corr) THEN       !Correct area integration
-                     TotalArea1 = TotalArea(I)
+                     TotalArea1 = TotalArea(J)
                   ENDIF
                   IF (CME_AreaInt_Orig) THEN       !Original (incorrect) area integration
-                     TotalArea1 = MJU(I)
+                     TotalArea1 = MJU(J)
                   ENDIF
                ELSE
                   TotalArea1 = 1.D0
                ENDIF
-               AUV(1,I) = TotalArea1*AUV(1,I)
-               AUV(2,I) = TotalArea1*AUV(2,I)
-               AUV(3,I) = TotalArea1*AUV(3,I)
-               AUV(4,I) = TotalArea1*AUV(4,I)
-               MOM_LV_X(I) = TotalArea1*MOM_LV_X(I)
-               MOM_LV_Y(I) = TotalArea1*MOM_LV_Y(I)
-
-               ! 2) Sum them up
-               DO L=2,NNodesListCondensedNodes(K)
-                  J = ListCondensedNodes(K,L)
-                  IF ((flgNodesMultipliedByTotalArea(J).eq.0).and.
-     &               (TotalArea(J).ne.0.d0)) THEN
-                     IF (CME_AreaInt_Corr) THEN       !Correct area integration
-                        TotalArea1 = TotalArea(J)
-                     ENDIF
-                     IF (CME_AreaInt_Orig) THEN       !Original (incorrect) area integration
-                        TotalArea1 = MJU(J)
-                     ENDIF
-                  ELSE
-                     TotalArea1 = 1.D0
-                  ENDIF
-                  AUV(1,I) = AUV(1,I) + TotalArea1*AUV(1,J)
-                  AUV(2,I) = AUV(2,I) + TotalArea1*AUV(2,J)
-                  AUV(3,I) = AUV(3,I) + TotalArea1*AUV(3,J)
-                  AUV(4,I) = AUV(4,I) + TotalArea1*AUV(4,J)
-                  MOM_LV_X(I) = MOM_LV_X(I) + TotalArea1*MOM_LV_X(J)
-                  MOM_LV_Y(I) = MOM_LV_Y(I) + TotalArea1*MOM_LV_Y(J)
-               ENDDO
-
-               ! 3) Distribute them
-               DO L=2,NNodesListCondensedNodes(K)
-                  J = ListCondensedNodes(K,L)
-                  AUV(1,J) = AUV(1,I)
-                  AUV(2,J) = AUV(2,I)
-                  AUV(3,J) = AUV(3,I)
-                  AUV(4,J) = AUV(4,I)
-                  MOM_LV_X(J) = MOM_LV_X(I)
-                  MOM_LV_Y(J) = MOM_LV_Y(I)
-               ENDDO
-            ENDIF
+               A1CN = A1CN + TotalArea1*AUV(1,J)
+               A2CN = A2CN + TotalArea1*AUV(2,J)
+               A3CN = A3CN + TotalArea1*AUV(3,J)
+               A4CN = A4CN + TotalArea1*AUV(4,J)
+               MXCN = MXCN + TotalArea1*MOM_LV_X(J)
+               MYCN = MYCN + TotalArea1*MOM_LV_Y(J)
+            ENDDO
+            IF(NWETCN.EQ.0) CYCLE
+            ! 2) Distribute them to the wet members
+            DO L=1,NNodesListCondensedNodes(K)
+               J = ListCondensedNodes(K,L)
+               IF(NODECODE(J).EQ.0) CYCLE
+               AUV(1,J) = A1CN
+               AUV(2,J) = A2CN
+               AUV(3,J) = A3CN
+               AUV(4,J) = A4CN
+               MOM_LV_X(J) = MXCN
+               MOM_LV_Y(J) = MYCN
+            ENDDO
          ENDDO
       ENDIF
 
@@ -1263,6 +1295,11 @@ C     VEW: Copy values from back side to front side
                         IF(ISSUBMERGED64(I).NE.0) THEN
                            NNBB1=NBV(I)     ! GLOBAL NODE NUMBER ON THIS SIDE OF BARRIER
                            NNBB2=IBCONN(I)  ! GLOBAL NODE NUMBER ON OPPOSITE SIDE OF BARRIER
+                           IF(LoadCondensedNodes.AND.
+     &                CONDENSEDNODES(NNBB1,1).NE.0) THEN
+                              NNBB2=NBV(I)     ! FLIP NNBB1 and NNBB2 IF NNBB1 BELONGS
+                              NNBB1=IBCONN(I)  ! TO A CONDENSED NODE GROUP.
+                           ENDIF
                            IF(NODECODE(NNBB1).NE.0.AND.NODECODE(NNBB2).NE.0) THEN
                               AUV(1,NNBB1) = AUV(1,NNBB2)
                               AUV(2,NNBB1) = AUV(2,NNBB2)
@@ -1417,7 +1454,7 @@ C
       USE ADC_CONSTANTS, ONLY: Cs2, Ad, Bd, G
       use mod_logging, only: t_log_scope, init_log_scope
 !JLW: add subgrd additions
-      USE subgrid, ONLY: level0, level1
+      USE subgrid, ONLY: subgrid_level0, subgrid_level1
      &   , wetFracVertETA2, subgridVertList
      &   , gridDepthVertETA2
      &   , gridDepthVertETA1
@@ -1499,14 +1536,14 @@ Corbitt 120322: Localized Advection
          V1N3=VV1(NM3)
 
 !JLW: add subgrid lookup
-         IF(level0)THEN
+         IF(subgrid_level0)THEN
             H1N1 = gridDepthVertETA1(NM1)
             H1N2 = gridDepthVertETA1(NM2)
             H1N3 = gridDepthVertETA1(NM3)
             H2N1 = gridDepthVertETA2(NM1)
             H2N2 = gridDepthVertETA2(NM2)
             H2N3 = gridDepthVertETA2(NM3)
-            IF(level1)THEN
+            IF(subgrid_level1)THEN
                CADV1 = cadvVertETA2(NM1)
                CADV2 = cadvVertETA2(NM2)
                CADV3 = cadvVertETA2(NM3)
@@ -1650,7 +1687,7 @@ C...  Compute the advective term gradients for the element version 1
 
          IF (CME_New_C1) THEN
 !JLW: add correction to advection
-            IF(level1)THEN
+            IF(subgrid_level1)THEN
                DU1QX1DXA=(CADV1*U1N1*QX1N1*FDX1+CADV2*U1N2*QX1N2*FDX2
      &            +CADV3*U1N3*QX1N3*FDX3)*0.5d0
                DV1QX1DYA=(CADV1*V1N1*QX1N1*FDY1+CADV2*V1N2*QX1N2*FDY2
@@ -1915,7 +1952,7 @@ C...  and adding in the lumped terms, bottom friction and boundary conditions
             WSX=DTO2*IFWIND*(WSX1(I)+WSX2(I))
             WSY=DTO2*IFWIND*(WSY1(I)+WSY2(I))
 !JLW: add subgrid correction
-            IF(level0)THEN
+            IF(subgrid_level0)THEN
                WSX = WSX*wetFracVertETA2(I)
                WSY = WSY*wetFracVertETA2(I)
             ENDIF
@@ -2123,7 +2160,7 @@ C...
 C...  Compute velocities
 
       DO I=1,NP
-         IF(level0)THEN
+         IF(subgrid_level0)THEN
             H2s = gridDepthVertETA2(I)
             IF(H2s.NE.0D0)THEN
               UU2(I)=QX2(I)/H2s
@@ -2869,9 +2906,8 @@ C**********************************************************************
       END SUBROUTINE MOM_EQS_NON_CONSERV_PC
 C**********************************************************************
 
-
 C----------------------------------------------------------------------
 C----------------------------------------------------------------------
-      end module momentum
+      end module momentum2d
 C----------------------------------------------------------------------
 C----------------------------------------------------------------------

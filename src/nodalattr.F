@@ -82,6 +82,12 @@ C      StartDry              "surface_submergence_state"
 C      Fric                  "quadratic_friction_coefficient_at_sea_floor"
 C      z0Land                "surface_directional_effective_roughness_length"
 C                            (z0Land has ValuesPerNode = 12)
+!Nicole 260220: Allow SWAN to be activated for selective regions of the 
+! ADCIRC mesh and identified using a nodal attribute. The nodal attribute 
+! controls which nodes are active vs inactive and which nodes should be 
+! used as internal source nodes to apply spectral 'boundary' conditions at. 
+C      SwanLocalControl      "swan_local_control"
+C                            (SwanLocalControl has ValuesPerNode = 2)
 C      VCanopy               "surface_canopy_coefficient"
 C      BK,BAlpha,BDelX,POAN  "bridge_pilings_friction_parameters"
 C                            (bridge_pilings... has ValuesPerNode=4)
@@ -103,7 +109,7 @@ C-----------------------------------------------------------------------
 #include "logging_macros.h"
 
       MODULE NodalAttributes
-      USE SIZES
+      USE MOD_SIZES
       use mod_logging, only: allMessage, logMessage, DEBUG, ECHO, INFO,
      &                       WARNING, ERROR, t_log_scope, init_log_scope
 
@@ -132,7 +138,7 @@ Csb   Specify node groups for 1D condensation.
       LOGICAL              :: FoundCondensedNodes
       CHARACTER(LEN=80)    :: CondensedNodesUnits
       INTEGER              :: CondensedNodesNoOfVals
-      INTEGER              :: CondensedNodesDefVal(4)
+      INTEGER,ALLOCATABLE  :: CondensedNodesDefVal(:)
       INTEGER,ALLOCATABLE  :: CondensedNodes(:,:)
       INTEGER,ALLOCATABLE  :: NCondensedNodes(:)
       INTEGER,ALLOCATABLE  :: ListCondensedNodes(:,:)
@@ -144,6 +150,8 @@ C     required for the run, according to the unit 15 control file
       LOGICAL LoadTau0
       LOGICAL LoadStartDry
       LOGICAL LoadDirEffRLen
+! Nicole 250327: Allow SWAN to use a different spatial domain and inputs
+      LOGICAL LoadSwanLocalControl
       LOGICAL LoadCanopyCoef
       LOGICAL LoadQuadraticFric
       LOGICAL LoadBridgePilings
@@ -164,7 +172,8 @@ C     The following flags are .true. if there are data with the
 C     corresponding label in the unit 13 file.
       LOGICAL FoundTau0
       LOGICAL FoundStartDry
-      LOGICAL FoundDirEffRLen
+      LOGICAL FoundDirEffRLen 
+      LOGICAL FoundSwanLocalControl
       LOGICAL FoundCanopyCoef
       LOGICAL FoundQuadraticFric
       LOGICAL FoundBridgePilings
@@ -187,6 +196,7 @@ C     v46.00.
       CHARACTER(len=80) Tau0Units
       CHARACTER(len=80) StartDryUnits
       CHARACTER(len=80) DirEffRLenUnits
+      CHARACTER(len=80) SwanLocalControlUnits
       CHARACTER(len=80) CanopyCoefUnits
       CHARACTER(len=80) QuadraticFricUnits
       CHARACTER(len=80) BridgePilingsUnits
@@ -208,6 +218,7 @@ C     attribute.
       INTEGER Tau0NoOfVals
       INTEGER StartDryNoOfVals
       INTEGER DirEffRLenNoOfVals
+      INTEGER SwanLocalControlNoOfVals
       INTEGER CanopyCoefNoOfVals
       INTEGER QuadraticFricNoOfVals
       INTEGER BridgePilingsNoOfVals
@@ -228,6 +239,7 @@ C     These variables hold the default values for each attribute.
       REAL(8) Tau0DefVal
       REAL(8) StartDryDefVal
       REAL(8) DirEffRLenDefVal(12)
+      REAL(8) SwanLocalControlDefVal(2)
       REAL(8) CanopyCoefDefVal
       REAL(8) QuadraticFricDefVal
       REAL(8) BridgePilingsDefVal(4)
@@ -294,6 +306,7 @@ C     jgf48.42: Added backloaded time averaged tau0
                                                                    ! exceeded, used for gradient warnings
 
       REAL(8), ALLOCATABLE :: z0land(:,:) ! directional wind speed red. fac.
+      REAL(8), ALLOCATABLE :: SwanLocalControl(:,:) !swan local control
       REAL(8), ALLOCATABLE :: vcanopy(:)  ! canopy coefficient
 C     The following attribute contains BK(I),BALPHA(I),BDELX(I), and POAN(I)
       REAL(8), ALLOCATABLE :: BridgePilings(:,:)
@@ -416,11 +429,14 @@ Csb
       LoadCondensedNodes     = .False.
       FoundCondensedNodes    = .FALSE.
       CondensedNodesNoOfVals = 3
-      CondensedNodesDefVal   = 0
+      IF ( ALLOCATED(CondensedNodesDefVal) ) DEALLOCATE(CondensedNodesDefVal)
+      ALLOCATE(CondensedNodesDefVal(CondensedNodesNoOfVals))
+      CondensedNodesDefVal(:) = 0.D0
 C
       LoadTau0           = .False.
       LoadStartDry       = .False.
       LoadDirEffRLen     = .False.
+      LoadSwanLocalControl = .False.
       LoadManningsN      = .False.
       LoadQuadraticFric  = .False.
       LoadChezy          = .False.
@@ -440,6 +456,7 @@ C
       FoundTau0           = .False.
       FoundStartDry       = .False.
       FoundDirEffRLen     = .False.
+      FoundSwanLocalControl = .False.
       FoundManningsN      = .False.
       FoundQuadraticFric  = .False.
       FoundChezy          = .False.
@@ -460,6 +477,7 @@ C
       Tau0NoOfVals          = 1
       StartDryNoOfVals      = 1
       DirEffRLenNoOfVals    = 12
+      SwanLocalControlNoOfVals = 2
       QuadraticFricNoOfVals = 1
       ChezyNoOfVals         = 1
       ManningsNNoOfVals     = 1
@@ -481,6 +499,9 @@ C
       DO j=1, DirEffRLenNoOfVals
          DirEffRLenDefVal(j) = 0.0
       END DO
+! Nicole 250327 set SwanOn default to 1 (on) and IntSource default to 0 
+      SwanLocalControlDefVal(1) = 1.0
+      SwanLocalControlDefVal(2) = 0.0
       CanopyCoefDefVal       = 1.0 ! jgf49.1001 default is now full wind stress
       QuadraticFricDefVal    = 0.0
       DO j=1, BridgePilingsNoOfVals
@@ -552,6 +573,14 @@ C     ----------------------------------------------------------------
       SUBROUTINE readNodalAttrXDMF()
       USE MESH, ONLY : replaceNullsWithSpaces
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
+#ifdef ADCXDMF
+      use mod_xdmf_api, only: xdmf_array_type_float64,
+     &   xdmf_attribute_type_matrix, xdmf_attribute_type_scalar,
+     &   xdmf_grid_type_unstructured, xdmfinit, xdmfopendomaingrid,
+     &   xdmfread, xdmfretrieveattributename,
+     &   xdmfretrieveattributevalues, xdmfretrieveinformation,
+     &   xdmfretrievenumattributes, xdmfretrievenuminformation
+#endif
       IMPLICIT NONE
       character(1024) :: scratchMessage
 #ifndef ADCXDMF
@@ -560,7 +589,6 @@ C     ----------------------------------------------------------------
      &          //'was specified. This ADCIRC executable was not '
      &          //'compiled with XDMF support.')
 #else
-      include 'Xdmf.f'
       INTEGER(8) :: xdmfFortranObj ! object that receives the data
       !
       integer :: startIndex
@@ -645,6 +673,8 @@ C
             FoundQuadraticFric = .True.
          CASE("surface_directional_effective_roughness_length")
             FoundDirEffRLen = .True.
+         CASE("swan_local_control")
+            FoundSwanLocalControl = .True.
          CASE("surface_canopy_coefficient")
             FoundCanopyCoef = .True.
          CASE("bridge_pilings_friction_parameters")
@@ -788,6 +818,10 @@ C     numOfNodes value
             IF (LoadDirEffRLen) THEN
                z0land  = na(i)%xdmfMatrix
             ENDIF
+         CASE("swan_local_control")
+            IF (LoadSwanLocalControl) THEN
+               SwanLocalControl = na(i)%xdmfMatrix
+            ENDIF
          CASE("surface_canopy_coefficient")
             IF (LoadCanopyCoef) THEN
                vcanopy = na(i)%xdmfArray
@@ -892,6 +926,8 @@ C     that are not in the nodal attributes file.
      &    (.not.FoundQuadraticFric)).or.
      &   ((LoadDirEffRLen).and.
      &    (.not.FoundDirEffRLen)).or.
+     &   ((LoadSwanLocalControl) .and.
+     &    (.not.FoundSwanLocalControl)).or. 
      &   ((LoadCanopyCoef).and.
      &    (.not.FoundCanopyCoef)).or.
      &   ((LoadBridgePilings).and.
@@ -942,6 +978,7 @@ C     Allocate memory to hold our data.
       ALLOCATE(STARTDRY(NumOfNodes))
       ALLOCATE(FRIC(NumOfNodes))
       ALLOCATE(z0land(NumOfNodes,DirEffRLenNoOfVals))
+      ALLOCATE(SwanLocalControl(NumOfNodes,SwanLocalControlNoOfVals))
       ALLOCATE(vcanopy(NumOfNodes))
       ALLOCATE(BridgePilings(NumOfNodes,BridgePilingsNoOfVals))
       ALLOCATE(GeoidOffset(NumOfNodes))
@@ -1059,6 +1096,8 @@ C     loaded from nodal attributes file.
             LoadQuadraticFric = .True.
          CASE("surface_directional_effective_roughness_length")
             LoadDirEffRLen = .True.
+         CASE("swan_local_control")
+            LoadSwanLocalControl = .True.
          CASE("surface_canopy_coefficient")
             LoadCanopyCoef = .True.
          CASE("bridge_pilings_friction_parameters")
@@ -1198,6 +1237,12 @@ C
             READ(13,*) DirEffRLenNoOfVals
             READ(13,*)
      &      (DirEffRLenDefVal(j),j=1,DirEffRLenNoOfVals)
+         CASE("swan_local_control")
+            FoundSwanLocalControl = .True.
+            READ(13,'(A80)') SwanLocalControlUnits
+            READ(13,*) SwanLocalControlNoOfVals
+            READ(13,*) 
+     &      (SwanLocalControlDefVal(j),j=1,SwanLocalControlNoOfVals)
          CASE("surface_canopy_coefficient")
             FoundCanopyCoef = .True.
             READ(13,'(A80)') CanopyCoefUnits
@@ -1262,6 +1307,8 @@ Corbitt 120321: Allow advection to be turned on locally instead of globally
             FoundCondensedNodes = .TRUE.
             READ(13,'(A80)') CondensedNodesUnits
             READ(13,*) CondensedNodesNoOfVals
+            IF(ALLOCATED(CondensedNodesDefVal)) DEALLOCATE(CondensedNodesDefVal)
+            ALLOCATE(CondensedNodesDefVal(CondensedNodesNoOfVals))
             READ(13,*) (CondensedNodesDefVal(j),
      &                  j=1,CondensedNodesNoOfVals)
          CASE("elemental_slope_limiter")
@@ -1355,6 +1402,15 @@ C     (unit 15) file and skip past the others.
                CALL LoadAttrMat(z0land, DirEffRLenNoOfVals,
      &              DirEffRLenDefVal, NumNodesNotDefault,
      &              NScreen, MyProc, NAbOut)
+            ELSE
+               SkipDataSet = .True.
+            ENDIF
+         CASE("swan_local_control")
+            IF (LoadSwanLocalControl) THEN
+               CALL LoadAttrMat(SwanLocalControl,
+     &             SwanLocalControlNoOfVals,
+     &             SwanLocalControlDefVal, NumNodesNotDefault,
+     &             NScreen, MyProc, NAbOut)   
             ELSE
                SkipDataSet = .True.
             ENDIF
@@ -1987,6 +2043,17 @@ C     I N I T   B O T T O M   F R I C T I O N
          IFHYBF=1
       ENDIF
 C
+! Nicole 20260211 Initialize SwanLocalControl if not loaded 13
+      IF(.not.LoadSwanLocalControl) THEN
+         IF(.not.ALLOCATED(SwanLocalControl)) THEN
+           ALLOCATE(SwanLocalControl(NP,SwanLocalControlNoOfVals))
+         ENDIF
+         DO I=1,NP
+            DO J=1, SwanLocalControlNoOfVals
+               SwanLocalControl(I,J)=SwanLocalControlDefVal(J)
+            ENDDO
+         ENDDO
+      ENDIF
 C     Initialize bottom friction if it was not loaded from unit 13.
       IF(C2DDI) THEN
          IF((.not.LoadQuadraticFric).and.(.not.LoadManningsN).and.
@@ -2187,7 +2254,7 @@ C     11/06/2023 sb
 C
 C     ----------------------------------------------------------------
       SUBROUTINE initVEW1DChannelWetPerimeter()
-      USE SIZES          
+      USE MOD_SIZES          
       USE MESH, ONLY: NP, X, Y, DP, LBArray_Pointer
       USE BOUNDARIES,ONLY : LBCODEI,NBV,IBCONN
       IMPLICIT NONE
@@ -2272,7 +2339,7 @@ C     ----------------------------------------------------------------
      &     IFNLFA, NP, TK)
       USE GLOBAL, ONLY: MLD, DTDP
 !JLW: incorporate subgrid
-      USE subgrid, ONLY: level0, level1
+      USE subgrid, ONLY: subgrid_level0, subgrid_level1
      &   , cmfVertETA2, cfVertETA2, subgridVertList
      &   , wetDepthVertETA2
 C      USE, INTRINSIC :: IEEE_ARITHMETIC !jgfdebug ieee_is_nan()
@@ -2316,9 +2383,9 @@ C     Step 0. Convert Manning's N to Cd, if necessary.
       IF (LoadManningsN) THEN
          DO I=1, NP
 !JLW: adding subgrid
-            IF(level0)THEN
+            IF(subgrid_level0)THEN
                IF(subgridVertList(I).EQ.1)THEN
-                  IF(level1)THEN
+                  IF(subgrid_level1)THEN
                      FRIC(I) = cmfVertETA2(I)
                   ELSE
                      FRIC(I) = cfVertETA2(I)
@@ -2400,7 +2467,7 @@ C     .. Step 1. Apply friction arising from turbulent viscous interaction
 C        with the sea floor.
          DO I=1, NP
             UV1 = SQRT(UU1(I)*UU1(I)+VV1(I)*VV1(I))
-            IF(level0)THEN
+            IF(subgrid_level0)THEN
                H1 = wetDepthVertETA2(I)
             ELSE
                H1  = DP(I) + IFNLFA*ETA2(I)
@@ -2445,7 +2512,14 @@ C     time stepping loop.
 C     ----------------------------------------------------------------
 C     ----------------------------------------------------------------
       SUBROUTINE Apply3DBottomFriction(Q, SIGMA, DP, ETA2, G,
-     &     IFNLFA, NP, TK, NFEN, Z0B)
+     &     IFNLFA, NP, TK, NFEN, Z0B, KP)
+Casey 140701: Prevent the depths from becoming negative in the bottom roughness calculations.
+      USE GLOBAL, ONLY: H0
+      USE MOD_SIZES
+! arash May 31 2016
+CSeun 260619: KP is passed from timestep.F to avoid requiring
+C             global_3dvs.mod when compiling nodalattr.F in legacy builds.
+C     USE GLOBAL_3DVS, ONLY : KP
       IMPLICIT NONE
       INTEGER, intent(in) :: NP, NFEN             ! number of nodes in grid Horizontal and Vertical
       COMPLEX(8), intent(in), dimension(NP,NFEN) :: Q  ! x-dir velocities
@@ -2456,6 +2530,7 @@ C     ----------------------------------------------------------------
       INTEGER, intent(in) :: IFNLFA               ! nonlin. finite amp. flag
       REAL(8), intent(inout), dimension(NP) :: TK! depth avg. fric.
       REAL(8), intent(in) :: Z0B
+      REAL(8), intent(in) :: KP                  ! 3D bottom friction coefficient
 C
       INTEGER NH
       REAL(8) Z0B1  ! velocity magnitude (speed)
@@ -2474,6 +2549,9 @@ C or as read in from nodal attributes
          IF (LoadZ0B_var) THEN
             Z0B1 = Z0B_var(NH)
          ELSEIF (LoadManningsN) THEN
+Casey 140701: Prevent the depths from becoming negative.  Cannot raise
+C             a negative number to the 1/6 power.
+            IF(H1.LT.H0) H1=H0
             Z0B1 = ( H1 )* exp(-(1.0D0+
      &             ( (0.41D0*( H1 )**(1.0D0/6.0D0) )/
      &                            (ManningsN(NH)*sqrt(g)) ) ))
@@ -2496,6 +2574,9 @@ C or as read in from nodal attributes
      &           *(BALPHA+15.d0*BALPHA**4)
             TK(I)=TK(I)+FricBP*ABS(Q(NH,1))/H1
          ENDIF
+! arash May 31 2016 added this based on Rosemary's work
+         If ( TK(NH) > abs( Q(NH,1) ) ) TK(NH) = abs( Q(NH,1) )
+         If ( TK(NH) < KP * abs( Q(NH,1) ) ) TK(NH) = KP * abs( Q(NH,1) )
       ENDDO
 C
       RETURN
@@ -3094,7 +3175,7 @@ C     Parepare list of condensed nodes
 C     ----------------------------------------------------------------
       SUBROUTINE PrepCondensedNodes()
 C     ----------------------------------------------------------------
-      USE SIZES,ONLY : MNVEL
+      USE MOD_SIZES,ONLY : MNVEL
       USE MESH,ONLY : NP,LBArray_Pointer,X,Y
       USE BOUNDARIES,ONLY : CSIICN,SIIICN
       IMPLICIT NONE
@@ -3140,6 +3221,8 @@ C     ----------------------------------------------------------------
                NCondensedNodes(I) = J+1
                ListCondensedNodes(K,J+1) = II
                NNodesListCondensedNodes(K) = J+1
+               WRITE(16,*) 'Node ', I, ' is condensed with node ', II, ' at ', J
+               WRITE(16,*) 'CondensedNodesDefVal(J) = ', CondensedNodesDefVal(J)
                CondensedNodes(II,1) = -I ! To tell that node II is one of condensed nodes
             ENDDO
             DO J=1,CondensedNodesNoOfVals

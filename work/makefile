@@ -350,10 +350,11 @@ $(O_DIR):
 
 ################# Module Source, Object, & Mod Files ######################
 HASH_MSRC  =  hashtable.F90
-WD_MSRC    =  wetdry.F
-MOM_MSRC   =  momentum.F
+WD_MSRC    =  wetdry.F90
+MOM_MSRC   =  momentum2d.F
+MOM3D_MSRC =  momentum3d.F90
 GWCE_MSRC  =  gwce.F
-SUBD_MSRC  =  subdomain.F
+SUBD_MSRC  =  subdomain.F90
 SUBP_MSRC  =  subprep.F
 CONT_MSRC  =  control.F
 MESH_MSRC  =  mesh.F
@@ -361,9 +362,9 @@ BND_MSRC   =  boundaries.F
 PREP_MSRC  =  presizes.F
 PGLO_MSRC  =  pre_global.F
 3D_MSRC    =  global_3dvs.F
-ADC_MSRC   =  version.F sizes.F constants.F90 global.F
+ADC_MSRC   =  version.F sizes.F90 constants.F90 global.F
 POST_MSRC  =  post_global.F
-HARM_MSRC  =  harm.F
+HARM_MSRC  =  harmonic_analysis.F90
 VORT_MSRC  =  vortex.F
 VW1D_MSRC  =  vew1d.F90
 TERM_MSRC  =  terminate.F90
@@ -371,9 +372,9 @@ LOG_MSRC   =  logging.F90
 IO_MSRC    =  io.F90
 
 ifeq ($(NETCDF),enable)
-WIND_MSRC  =  wind.F owiwind.F rs2.F owi_ice.F owiwind_netcdf.F
+WIND_MSRC  =  wind.F owiwind.F rs2.F90 owi_ice.F owiwind_netcdf.F
 else
-WIND_MSRC  =  wind.F owiwind.F rs2.F owi_ice.F
+WIND_MSRC  =  wind.F owiwind.F rs2.F90 owi_ice.F
 endif
 
 SOLV_MSRC  =  itpackv.F
@@ -386,12 +387,12 @@ WRIT_MSRC  =  write_output.F
 WRITER_MSRC = writer.F 
 NWS08_MSRC = nws08.F90
 #Casey 090302: Add file for coupling to unstructured SWAN.
-COUP_MSRC  =  couple2swan.F
+COUP_MSRC  =  couple2swan.F90
 #tcm v49.48.01 Adding File for kdtree2 fast search algorithm
 KDTREE_MSRC = kdtree2.F
-XDMF_MSRC = xdmfio.F
+XDMF_MSRC = xdmf_api.F90 xdmfio.F90
 # DW sponge layer
-SPG_MSRC = quadrature.F90 sponge_layer.F90
+SPG_MSRC = quadrature.F90 sponge_layer.F90 weir_pairs.F90
 # WJP 3D baroclinic coupling
 BC3D_MSRC = couple2baroclinic3D.F
 # CPB baroclinic internal tide updates
@@ -400,14 +401,15 @@ TIDE_MSRC = astronomic.F90 sun.F90 moon.F90 sun_moon_system.F90 ephemerides.F90 
 ITTIDE_MSRC = internaltide.F90
 
 HASH_MOBJ:= $(patsubst %.F90, $(O_DIR)%.o, $(HASH_MSRC) )
-WD_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(WD_MSRC) )
+WD_MOBJ:= $(patsubst %.F90, $(O_DIR)%.o, $(WD_MSRC) )
 MOM_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(MOM_MSRC) )
+MOM3D_MOBJ:= $(patsubst %.F90, $(O_DIR)%.o, $(MOM3D_MSRC) )
 GWCE_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(GWCE_MSRC) )
 3D_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(3D_MSRC) )
-SUBD_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(SUBD_MSRC) )
+SUBD_MOBJ:= $(patsubst %.F90, $(O_DIR)%.o, $(SUBD_MSRC) )
 SUBP_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(SUBP_MSRC) )
 CONT_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(CONT_MSRC) )
-XDMF_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(XDMF_MSRC) )
+XDMF_MOBJ:= $(patsubst %.F90, $(O_DIR)%.o, $(XDMF_MSRC) )
 WRIT_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(WRIT_MSRC) )
 MESH_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(MESH_MSRC) )
 TERM_MOBJ:= $(patsubst %.F90, $(O_DIR)%.o, $(TERM_MSRC) )
@@ -420,17 +422,18 @@ PGLO_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(PGLO_MSRC) )
 SOLV_MOBJ:= $(patsubst %.F, $(O_DIR)%.o, $(SOLV_MSRC) )
 ADC_MOBJ := $(patsubst %.F, $(O_DIR)%.o, $(ADC_MSRC)  )
 ADC_MOBJ := $(patsubst %.F90, $(O_DIR)%.o, $(ADC_MOBJ)  )
-HARM_MOBJ := $(patsubst %.F, $(O_DIR)%.o, $(HARM_MSRC)  )
+HARM_MOBJ := $(patsubst %.F90, $(O_DIR)%.o, $(HARM_MSRC)  )
 VORT_MOBJ := $(patsubst %.F, $(O_DIR)%.o, $(VORT_MSRC)  )
 VW1D_MOBJ := $(patsubst %.F90, $(O_DIR)%.o, $(VW1D_MSRC)  )
 WIND_MOBJ := $(patsubst %.F, $(O_DIR)%.o, $(WIND_MSRC)  )
+WIND_MOBJ := $(patsubst %.F90, $(O_DIR)%.o, $(WIND_MOBJ)  )
 NWS08_MOBJ := $(patsubst %.F90, $(O_DIR)%.o, $(NWS08_MSRC) )
 NA_MOBJ  := $(patsubst %.F, $(O_DIR)%.o, $(NA_MSRC)  )
 SG_MOBJ  := $(patsubst %.F, $(O_DIR)%.o, $(SG_MSRC)  )
 NC_MOBJ  := $(patsubst %.F90, $(O_DIR)%.o, $(NC_MSRC)  )
 GIO_MOBJ  := $(patsubst %.F, $(O_DIR)%.o, $(GIO_MSRC)  )
 #Casey 090302: Add rules for coupling to unstructured SWAN.
-COUP_MOBJ  := $(patsubst %.F, $(O_DIR)%.o, $(COUP_MSRC)  )
+COUP_MOBJ  := $(patsubst %.F90, $(O_DIR)%.o, $(COUP_MSRC)  )
 # tcm v49.48.01 Adding rule for kdtree2 fast search algorithm
 KDTREE_MOBJ :=  $(patsubst %.F, $(O_DIR)%.o, $(KDTREE_MSRC) )
 ## DW
@@ -448,7 +451,7 @@ NCE_MOBJ := $(patsubst %.F90, $(O_DIR)%.o, $(NCE_MSRC) )
 
 METIS_SRC  =  metis.F
 PREP_SRC   =  adcprep.F decomp.F prep_weir.F read_global.F prep.F interp.F 
-ADC_SRC    =  adcirc.F weir_boundary.F90 wetdry.F read_input.F normal_flow_boundary.F90 cstart.F hstart.F gwce.F momentum.F vew1d.F timestep.F vsmy.F transport.F
+ADC_SRC    =  adcirc.F90 weir_boundary.F90 wetdry.F90 read_input.F cstart.F hstart.F gwce.F momentum2d.F momentum3d.F90 vew1d.F90 baroclinic.F90 flux_boundaries.F90 transport_2d.F90 timestep.F90 vsmy.F transport_3d.F
 POST_SRC   =  adcpost.F post.F compare.F diffmerge.F 
 P15_SRC    =  p15.F
 OWI_SRC    =  owi22.F
@@ -539,9 +542,9 @@ ifeq ($(MAKELEVEL),0)
    odir_metis_be:
 	mkdir $@
    metis: odir_metis
-	$(MAKE) -C $(SRCDIR)/thirdparty/metis/Lib/ CC="$(CC)" CFLAGS="$(CFLAGS)" O_DIR="$(CURDIR)/odir_metis/" LIBMETIS="$(CURDIR)/odir_metis/libmetis.a" ARFLAGS="$(ARFLAGS)"
+	$(MAKE) -C $(SRCDIR)/thirdparty/metis/Lib/ CC="$(CC)" CFLAGS="$(CFLAGS) $(METIS_CFLAGS)" O_DIR="$(CURDIR)/odir_metis/" LIBMETIS="$(CURDIR)/odir_metis/libmetis.a" ARFLAGS="$(ARFLAGS)"
    metis_be: odir_metis_be
-	$(MAKE) -C $(SRCDIR)/thirdparty/metis/Lib/ CC="$(CCBE)" CFLAGS="$(CFLAGS)" O_DIR="$(CURDIR)/odir_metis_be/" LIBMETIS="$(CURDIR)/odir_metis_be/libmetis_be.a" ARFLAGS="$(ARFLAGS)"
+	$(MAKE) -C $(SRCDIR)/thirdparty/metis/Lib/ CC="$(CCBE)" CFLAGS="$(CFLAGS) $(METIS_CFLAGS)" O_DIR="$(CURDIR)/odir_metis_be/" LIBMETIS="$(CURDIR)/odir_metis_be/libmetis_be.a" ARFLAGS="$(ARFLAGS)"
    adcprep: metis
 	$(MAKE) BUILDTYPE=adcprep  $@
    adcprep_be: metis_be
@@ -786,7 +789,7 @@ $(O_DIR)aswip.o      :  aswip.F $(VORT_MOBJ) $(NA_MOBJ)
 #  adcirc & $(PARALLEL_ADCIRC) modules
 
 $(O_DIR)version.o     :  version.F
-$(O_DIR)sizes.o       :  sizes.F
+$(O_DIR)sizes.o       :  sizes.F90
 $(O_DIR)constants.o   :  constants.F90 $(O_DIR)sizes.o
 $(O_DIR)global.o      :  global.F  $(O_DIR)sizes.o $(O_DIR)constants.o $(O_DIR)kdtree2.o $(O_DIR)logging.o
 $(O_DIR)internaltide.o : internaltide.F90 $(O_DIR)sizes.o $(O_DIR)global.o
@@ -805,13 +808,13 @@ endif
 $(O_DIR)logging.o     :  logging.F90
 $(O_DIR)io.o          :  io.F90 $(O_DIR)logging.o $(O_DIR)terminate.o
 
-$(O_DIR)gwce.o        :  gwce.F $(O_DIR)itpackv.o $(O_DIR)nodalattr.o $(O_DIR)vew1d.o $(O_DIR)sponge_layer.o $(O_DIR)subdomain.o $(O_DIR)momentum.o
-$(O_DIR)momentum.o    :  momentum.F $(O_DIR)vew1d.o $(O_DIR)subdomain.o
-$(O_DIR)wetdry.o      :  wetdry.F $(O_DIR)subdomain.o
-$(O_DIR)messenger.o   :  messenger.F90 $(O_DIR)sizes.o $(O_DIR)global.o
+$(O_DIR)gwce.o        :  gwce.F $(O_DIR)weir_pairs.o $(O_DIR)baroclinic.o $(O_DIR)itpackv.o $(O_DIR)nodalattr.o $(O_DIR)vew1d.o $(O_DIR)sponge_layer.o $(O_DIR)subdomain.o $(O_DIR)momentum2d.o
+$(O_DIR)momentum2d.o  :  momentum2d.F $(O_DIR)vew1d.o $(O_DIR)subdomain.o
+$(O_DIR)momentum3d.o  :  momentum3d.F90
+$(O_DIR)wetdry.o      :  wetdry.F90 $(O_DIR)subdomain.o
+$(O_DIR)messenger.o   :  messenger.F90 $(O_DIR)sizes.o $(O_DIR)global.o $(O_DIR)constants.o
 
-#!st3 100711: Added globalio.o to writer.F for HSWRITER MODULE
-WRITER_DEP := writer.F  $(O_DIR)terminate.o $(O_DIR)messenger.o $(O_DIR)globalio.o
+WRITER_DEP := writer.F  $(O_DIR)terminate.o $(O_DIR)messenger.o
 ifeq ($(NETCDF),enable)
    WRITER_DEP := $(WRITER_DEP) $(O_DIR)netcdfio.o
 endif
@@ -820,12 +823,12 @@ ifeq ($(XDMF),enable)
 endif
 $(O_DIR)writer.o      : $(WRITER_DEP)
 $(O_DIR)globalio.o    :  globalio.F  $(ADC_MOBJ) $(O_DIR)mesh.o $(O_DIR)global_3dvs.o
-$(O_DIR)harm.o        :  harm.F $(O_DIR)mesh.o
+$(O_DIR)harmonic_analysis.o        :  harmonic_analysis.F90 $(O_DIR)mesh.o
 $(O_DIR)wind.o        :  wind.F  $(VORT_MOBJ) $(MESH_MOBJ) $(HASH_MOBJ) $(NA_MOBJ) $(O_DIR)owiwind.o $(O_DIR)rs2.o $(O_DIR)owi_ice.o $(O_DIR)owiwind_netcdf.o $(NWS08_MOBJ)
 $(O_DIR)owiwind.o     :  owiwind.F  $(VORT_MOBJ)
 $(O_DIR)owiwind_netcdf.o : owiwind_netcdf.F
 $(O_DIR)owi_ice.o     :  owi_ice.F  $(VORT_MOBJ)
-$(O_DIR)rs2.o         :  rs2.F  $(VORT_MOBJ)
+$(O_DIR)rs2.o         :  rs2.F90  $(VORT_MOBJ)
 ifeq ($(BUILDTYPE),$(filter $(BUILDTYPE),$(PARALLEL_ADCIRC) padcswan))
 $(O_DIR)itpackv.o     :  itpackv.F $(O_DIR)sizes.o $(O_DIR)messenger.o
 else
@@ -834,7 +837,7 @@ endif
 $(O_DIR)netcdfio.o    :  netcdfio.F90  $(ADC_MOBJ) $(NA_MOBJ) $(HARM_MOBJ) $(WIND_MOBJ) $(NWS08_MOBJ) $(GWCE_MOBJ) $(O_DIR)global_3dvs.o
 
 #Casey 090302: Added the next line.
-$(O_DIR)couple2swan.o :  couple2swan.F $(O_DIR)write_output.o
+$(O_DIR)couple2swan.o :  couple2swan.F90 $(O_DIR)write_output.o
 # jgf51.21.22: modularized mesh and boundaries
 ifeq ($(BUILDTYPE),$(filter $(BUILDTYPE),$(LIBADC) $(PARALLEL_ADCIRC) padcswan))
 $(O_DIR)mesh.o        :  mesh.F $(O_DIR)global.o $(O_DIR)boundaries.o $(O_DIR)messenger.o $(O_DIR)terminate.o $(O_DIR)hashtable.o $(O_DIR)io.o
@@ -857,28 +860,40 @@ ifeq ($(XDMF),enable)
 endif
 $(O_DIR)write_output.o : $(WRITE_OUTPUT_DEP)
 # jgf51.21.28: made xdmf support routines into a module
-$(O_DIR)xdmfio.o      : xdmfio.F $(O_DIR)mesh.o $(O_DIR)global.o $(O_DIR)boundaries.o $(O_DIR)control.o
+$(O_DIR)xdmf_api.o    : xdmf_api.F90
+ifeq ($(XDMF),enable)
+# mesh.F and nodalattr.F import the XDMF API from mod_xdmf_api
+$(O_DIR)mesh.o        : $(O_DIR)xdmf_api.o
+$(O_DIR)nodalattr.o   : $(O_DIR)xdmf_api.o
+endif
+$(O_DIR)xdmfio.o      : xdmfio.F90 $(O_DIR)xdmf_api.o $(O_DIR)mesh.o $(O_DIR)global.o $(O_DIR)boundaries.o $(O_DIR)control.o
 $(O_DIR)hashtable.o   : hashtable.F90
 $(O_DIR)control.o     : control.F
-$(O_DIR)subdomain.o   : subdomain.F $(O_DIR)mesh.o 
+$(O_DIR)subdomain.o   : subdomain.F90 $(O_DIR)mesh.o 
 $(O_DIR)global_3dvs.o : global_3dvs.F $(O_DIR)global.o $(O_DIR)boundaries.o
 # DW
 $(O_DIR)sponge_layer.o : sponge_layer.F90 $(O_DIR)quadrature.o $(ADC_MOBJ)
+$(O_DIR)weir_pairs.o : weir_pairs.F90 $(ADC_MOBJ) $(MSG_MOBJ)
 $(O_DIR)quadrature.o : quadrature.F90
 # WJP
 $(O_DIR)couple2baroclinic3D.o : couple2baroclinic3D.F $(ADC_MOBJ) $(SPG_MOBJ)
 
 #  adcirc & $(PARALLEL_ADCIRC)
 
-$(O_DIR)read_input.o  : read_input.F $(SUBD_MOBJ)
-$(O_DIR)transport.o   : transport.F
-$(O_DIR)timestep.o    : timestep.F
+$(O_DIR)read_input.o  : read_input.F $(O_DIR)weir_pairs.o $(SUBD_MOBJ) $(O_DIR)baroclinic.o
+$(O_DIR)cstart.o      : cstart.F $(O_DIR)baroclinic.o $(O_DIR)flux_boundaries.o
+$(O_DIR)hstart.o      : hstart.F $(O_DIR)baroclinic.o $(O_DIR)flux_boundaries.o
+$(O_DIR)transport_3d.o : transport_3d.F
+$(O_DIR)baroclinic.o  : baroclinic.F90 $(ADC_MOBJ) $(LOG_MOBJ) $(IO_MOBJ) $(TERM_MOBJ) $(MESH_MOBJ) $(BND_MOBJ) $(MSG_MOBJ) $(BC3D_MOBJ) $(O_DIR)global_3dvs.o
+$(O_DIR)flux_boundaries.o : flux_boundaries.F90 $(O_DIR)weir_pairs.o $(ADC_MOBJ) $(IO_MOBJ) $(MESH_MOBJ) $(BND_MOBJ) $(SUBD_MOBJ) $(O_DIR)weir_boundary.o
+$(O_DIR)transport_2d.o : transport_2d.F90 $(ADC_MOBJ) $(LOG_MOBJ) $(MESH_MOBJ) $(NA_MOBJ)
+$(O_DIR)timestep.o    : timestep.F90 $(O_DIR)baroclinic.o $(O_DIR)flux_boundaries.o $(O_DIR)transport_2d.o $(ADC_MOBJ) $(LOG_MOBJ) $(IO_MOBJ) $(TERM_MOBJ) $(MESH_MOBJ) $(GWCE_MOBJ) $(MOM_MOBJ) $(O_DIR)momentum3d.o $(O_DIR)wetdry.o $(WRIT_MOBJ) $(WIND_MOBJ) $(SPG_MOBJ) $(SG_MOBJ) $(TIDE_MOBJ) $(NA_MOBJ) $(BC3D_MOBJ) $(O_DIR)global_3dvs.o $(BND_MOBJ) $(SUBD_MOBJ) $(O_DIR)weir_boundary.o $(COUP_MOBJ)
 ifeq ($(NETCDF),enable)
-$(O_DIR)adcirc.o      : adcirc.F $(ADC_MOBJ) $(HARM_MOBJ) $(KDTREE_MOBJ) $(GWCE_MOBJ) $(MOM_MOBJ) $(WIND_MOBJ) $(NWS08_MOBJ) $(SOLV_MOBJ) $(NA_MOBJ) $(GIO_MOBJ) $(NC_MOBJ) $(COUP_MOBJ) $(WRIT_MOBJ)
+$(O_DIR)adcirc.o      : adcirc.F90 $(ADC_MOBJ) $(HARM_MOBJ) $(KDTREE_MOBJ) $(GWCE_MOBJ) $(MOM_MOBJ) $(WIND_MOBJ) $(NWS08_MOBJ) $(SOLV_MOBJ) $(NA_MOBJ) $(GIO_MOBJ) $(NC_MOBJ) $(COUP_MOBJ) $(WRIT_MOBJ) $(O_DIR)timestep.o
 else
-$(O_DIR)adcirc.o      : adcirc.F $(ADC_MOBJ) $(HARM_MOBJ) $(KDTREE_MOBJ) $(GWCE_MOBJ) $(MOM_MOBJ) $(WIND_MOBJ) $(NWS08_MOBJ) $(SOLV_MOBJ) $(NA_MOBJ) $(GIO_MOBJ) $(COUP_MOBJ) $(WRIT_MOBJ)
+$(O_DIR)adcirc.o      : adcirc.F90 $(ADC_MOBJ) $(HARM_MOBJ) $(KDTREE_MOBJ) $(GWCE_MOBJ) $(MOM_MOBJ) $(WIND_MOBJ) $(NWS08_MOBJ) $(SOLV_MOBJ) $(NA_MOBJ) $(GIO_MOBJ) $(COUP_MOBJ) $(WRIT_MOBJ) $(O_DIR)timestep.o
 endif
-$(O_DIR)driver.o      : driver.F $(O_DIR)adcirc.o
+$(O_DIR)driver.o      : driver.F90 $(O_DIR)adcirc.o
 
 # wind file generation
 

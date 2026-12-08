@@ -1,6 +1,6 @@
 module MESSENGER_ELEM
 
-   use SIZES, only: myproc, mne, inputdir, mnproc
+   use mod_sizes, only: myproc, mne, inputdir, mnproc
    use GLOBAL, only: C3D
    use mpi_f08, only: MPI_COMM_SIZE, MPI_Comm, MPI_Group, MPI_Request, MPI_Status, &
                       MPI_Comm_World, MPI_Integer, MPI_Sum, Mpi_Double_Precision, MPI_Waitsome, &

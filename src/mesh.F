@@ -38,7 +38,7 @@
       module mesh
 !     ------------------------------------------------------------------
       use hashtable
-      use sizes, only: meshFileName, mne, mnp, mnope, mneta, myproc,
+      use mod_sizes, only: meshFileName, mne, mnp, mnope, mneta, myproc,
      &   mnbou, mnvel, nprec, meshtype, ascii, xdmf, mnei, GBLINPUTDIR
       use mod_logging, only: DEBUG, INFO, ECHO, WARNING, ERROR, operator(==),
      &   logMessage, screenMessage, allMessage, t_log_scope, init_log_scope
@@ -740,6 +740,22 @@
       use mod_logging, only : nabout
       use boundaries
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
+#ifdef ADCXDMF
+      use mod_xdmf_api, only: xdmf_array_type_float64,
+     &   xdmf_array_type_int32, xdmf_grid_type_unstructured, xdmfinit,
+     &   xdmfopendomaingrid, xdmfopenset, xdmfread,
+     &   xdmfretrieveattributename, xdmfretrieveattributevalues,
+     &   xdmfretrievedomaingridname, xdmfretrievegeometrynumpoints,
+     &   xdmfretrievegeometrysize, xdmfretrievegeometrytype,
+     &   xdmfretrievegeometryvalues, xdmfretrievegeometryvaluetype,
+     &   xdmfretrieveinformation, xdmfretrievenumattributes,
+     &   xdmfretrievenuminformation, xdmfretrievenumsets,
+     &   xdmfretrievesetnumproperties, xdmfretrievesetproperty,
+     &   xdmfretrievesetsize, xdmfretrievesetvalues,
+     &   xdmfretrievesetvaluetype, xdmfretrievetopologynumelements,
+     &   xdmfretrievetopologysize, xdmfretrievetopologytype,
+     &   xdmfretrievetopologyvalues, xdmfretrievetopologyvaluetype
+#endif
       implicit none
 
 #ifndef ADCXDMF
@@ -747,7 +763,6 @@
       call terminate(exit_code=ADCIRC_EXIT_FAILURE, message='This ADCIRC executable was not compiled '
      & // 'with XDMF support.')
 #else
-      include 'Xdmf.f'
       INTEGER(8) :: xdmfFortranObj
       integer, allocatable :: xdmf_nm(:,:)   ! 0-offset connectivity array
       integer, allocatable :: setSize(:)
@@ -2386,12 +2401,21 @@
                   DOTVEC = VL1X*VL2X+VL1Y*VL2Y
                   VECNORM = (SQRT(VL1X**2 + VL1Y**2))*
      &                      (SQRT(VL2X**2 + VL2Y**2))
-                  COSTHETA=DOTVEC/VECNORM
-                  IF(COSTHETA.GT.1.0d0) COSTHETA=1.0d0
-                  IF(COSTHETA.LT.-1.0d0) COSTHETA=-1.0d0
-                  THETA = RAD2DEG*ACOS(COSTHETA)
-                  CROSS = -VL1X*VL2Y+VL2X*VL1Y
-                  IF(CROSS.LT.0) THETA = 360.d0 - THETA
+                  IF (VECNORM.GT.0.d0) THEN
+                     COSTHETA=DOTVEC/VECNORM
+                     IF(COSTHETA.GT.1.0d0) COSTHETA=1.0d0
+                     IF(COSTHETA.LT.-1.0d0) COSTHETA=-1.0d0
+                     THETA = RAD2DEG*ACOS(COSTHETA)
+                     CROSS = -VL1X*VL2Y+VL2X*VL1Y
+                     IF(CROSS.LT.0) THETA = 360.d0 - THETA
+                  ELSE
+                     ! a neighbouring boundary node coincides with this
+                     ! one, so there is no angle (0/0): treat the boundary
+                     ! as straight here, which leaves its type unchanged
+                     COSTHETA = -1.0d0
+                     THETA = 180.d0
+                     CROSS = 0.d0
+                  ENDIF
                ENDIF
                IF (I.eq.1) THEN
                   ! jgf51.15: record the properties at the
@@ -3111,7 +3135,7 @@ Csb...
       INTEGER :: N,NN,I,J,JJ,K,JLOW
       INTEGER :: NN1,NN2,NN3,NE1,NE2,NE3
       REAL(8) :: DELX,DELY,DIST
-      REAL(8) :: ANGLELOW,ANGLEMORE
+      REAL(8) :: ANGLELOW
       REAL(8), ALLOCATABLE :: ANGLE(:)
       INTEGER, ALLOCATABLE :: NEITEM(:)
       LOGICAL :: FOUND
@@ -3245,18 +3269,26 @@ Csb...
                IF(DELX.LT.0.d0) ANGLE(J)=180.0d0
             ENDIF
          END DO
-         ANGLEMORE=-1.d0
+
+!        Selection sort the neighbors by increasing angle.  Two
+!        neighbors can legitimately share the same angle: the
+!        coincident front/back node pair of an internal barrier/weir
+!        (IBTYPE 2x) projects to the same direction from a shared
+!        neighbor.  
          DO JJ=1,NNeigh(I)
             ANGLELOW=400.d0
+            JLOW=0
             DO J=1,NNeigh(I)
-               IF((ANGLE(J).LT.ANGLELOW).AND.
-     &              (ANGLE(J).GT.ANGLEMORE)) THEN
+               IF(ANGLE(J).LT.ANGLELOW) THEN
                   ANGLELOW=ANGLE(J)
                   JLOW=J
+               ELSE IF(ANGLE(J).EQ.ANGLELOW.AND.JLOW.GT.0) THEN
+                  IF(NEITEM(J).LT.NEITEM(JLOW)) JLOW=J
                ENDIF
             END DO
+            IF(JLOW.EQ.0) call neighb_terminateNeighborSort(I)
             NeiTab(I,JJ+1)=NEITEM(JLOW)
-            ANGLEMORE=ANGLELOW
+            ANGLE(JLOW)=400.d0
          END DO
          NeiTab(I,1)=I
          NNeigh(I)=NNeigh(I)+1
@@ -3361,6 +3393,18 @@ Csb...
         call terminate(exit_code=ADCIRC_EXIT_FAILURE, message=scratchMessage)
       end subroutine neighb_terminateDuplicateNode
 
+      subroutine neighb_terminateNeighborSort(i)
+        use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
+        implicit none
+        integer,intent(in) :: i
+        write(scratchMessage,99313) I
+99313   FORMAT('!!!!!!!!!!  FATAL ERROR !!!!!!!!! ',
+     &       'THE NEIGHBOR ANGULAR SORT FAILED TO PLACE ALL NEIGHBORS ',
+     &       'FOR NODE ',i0,'. !!!!!! EXECUTION WILL NOW BE ',
+     &       'TERMINATED !!!!!!')
+        call terminate(exit_code=ADCIRC_EXIT_FAILURE, message=scratchMessage)
+      end subroutine neighb_terminateNeighborSort
+
 
 !     ------------------------------------------------------------------
 !           S U B R O U T I N E   T O T A L   A R E A   C A L C
@@ -3448,8 +3492,10 @@ Csb...
       !----------------------------------------------------------------------
       subroutine getAttributeCharacteristicsXDMF(xdmfFortranObj, attributeIndex)
 #ifdef ADCXDMF
+      use mod_xdmf_api, only: xdmfretrieveattributecenter,
+     &   xdmfretrieveattributesize, xdmfretrieveattributetype,
+     &   xdmfretrieveattributevaluetype
       implicit none
-      include 'Xdmf.f'
 #endif
       INTEGER(8), intent(in) :: xdmfFortranObj
       integer, intent(in) :: attributeIndex
@@ -5279,11 +5325,16 @@ Csb...
       ! the diagonal position.
       !-----------------------------------------------------------------------
       subroutine compute_csr_positions()
+        use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
         implicit none
 
         integer :: i,jn,nn1,nn2,nn3
 
         allocate (csr_position(mne,3,2))
+        csr_position = 0
+C       periodic boundaries (IBTYPE 94): the neighbor table has the primary
+C       nodes in place of the slave nodes, as the GWCE's element table
+        call SWITCH_ELTAB_PERBC( IDIREC = 1 )
         do I=1,NE
            NN1=NM(I,1)
            NN2=NM(I,2)
@@ -5296,7 +5347,16 @@ Csb...
               if(NeiTab(NN3,JN)==NN1) CSR_POSITION(I,3,1) = JN
               if(NeiTab(NN3,JN)==NN2) CSR_POSITION(I,3,2) = JN
            enddo
+           if(any(csr_position(I,:,:) == 0)) then
+              write(scratchMessage,1099) I, NN1, NN2, NN3
+1099          format('compute_csr_positions: element ',i0,' nodes ',
+     &               i0,' ',i0,' ',i0,
+     &               ' has an incomplete neighbor table')
+              call terminate(exit_code=ADCIRC_EXIT_FAILURE,
+     &                       message=scratchMessage)
+           endif
         enddo
+        call SWITCH_ELTAB_PERBC( IDIREC = 2 )
 
       !-----------------------------------------------------------------------
       end subroutine compute_csr_positions

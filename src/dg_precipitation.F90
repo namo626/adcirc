@@ -7,7 +7,7 @@ module DG_PRECIPITATION
   !!    by providing current wind and pressure information.
   !! 3. Compute the current rain intensity at a given element using `elem_rain`.
 
-   use sizes, only: MNP
+   use mod_sizes, only: MNP
    use mesh, only: NM
    use ADC_CONSTANTS, only: Rearth, deg2rad, rad2deg
    use global, only: DTDP

@@ -347,14 +347,15 @@ C----------------------------------------------------------------------
 C     jgf51.21.24: Initialize 2D output data structures.
 C----------------------------------------------------------------------
       SUBROUTINE initOutput2D(timeloc)
-      USE SIZES, ONLY : INPUTDIR, NBYTE, MNWPROC, MYPROC, MNPROC,
+      USE MOD_SIZES, ONLY : INPUTDIR, NBYTE, MNWPROC, MYPROC, MNPROC,
      &                  GLOBALDIR, OFF, ASCII, NETCDF3, NETCDF4, XDMF,
      &                  numFormats, write_local_files, localdir,
-     &                  controlFileName
+     &                  controlFileName, MNP
       use mod_logging, only: allMessage, INFO, logMessage
       USE GLOBAL, ONLY : imap_stae_lg, imap_stav_lg, et00, eta2,
      &   nscoue, nne, staie1, staie2, staie3, xel, yel,
      &   slel, sfel, uu00, vv00, uu2, vv2, nscouv, nnv,
+     &   uu2_geo, vv2_geo, ifsprots,
      &   staiv1, staiv2, staiv3, xev, yev, slev, sfev, nscouge,
      &   nodes_lg, labels_g, eta2_g, nscougt, nscougs,
      &   sponge, nscougv, uu2_g, vv2_g, imap_stam_lg, rmp00,
@@ -399,7 +400,7 @@ C----------------------------------------------------------------------
      &                      readAndMapToSubdomainMaxMinNetCDF
 #endif
 #ifdef ADCXDMF
-      USE XDMFIO, ONLY : initOutputXDMF, writeControlXDMF
+      USE MOD_XDMFIO, ONLY : initOutputXDMF, writeControlXDMF
       USE CONTROL, ONLY : readControlFile
 #ifdef CMPI
       USE WRITER, ONLY : sendInitWriterXDMF
@@ -553,8 +554,23 @@ C
       VelStaDescript % array2               => VV00
       VelStaDescript % array_g              => UU00_g
       VelStaDescript % array2_g             => VV00_g
-      VelStaDescript % interped_array       => UU2
-      VelStaDescript % interped_array2      => VV2
+C     Rotated-frame: velocities are computed in the rotated spherical
+C     frame; analysis-facing output is written in geographic east/north
+C     (filled by updateGeographicOutputVelocity in writeOutput2D)
+      IF ( IFSPROTS.EQ.1 ) THEN
+C        ...The re-expressed arrays exist only when the rotated frame is
+C        in use; allocate them before the first pointer association
+         IF ( .NOT.ALLOCATED(UU2_GEO) ) THEN
+            ALLOCATE ( UU2_GEO(MNP),VV2_GEO(MNP) )
+            UU2_GEO(:) = -99999.d0
+            VV2_GEO(:) = -99999.d0
+         ENDIF
+         VelStaDescript % interped_array       => UU2_GEO
+         VelStaDescript % interped_array2      => VV2_GEO
+      ELSE
+         VelStaDescript % interped_array       => UU2
+         VelStaDescript % interped_array2      => VV2
+      ENDIF
       VelStaDescript % ConsiderWetDry       = .TRUE.
       VelStaDescript % field_name           = 'VelSta'
       VelStaDescript % isStation            = .true.
@@ -714,8 +730,14 @@ C
       VelDescript % outputTimeStepIncrement = NSPOOLGV
       VelDescript % spoolCounter            => NSCOUGV
       VelDescript % num_items_per_record = 2
-      VelDescript % array                => UU2
-      VelDescript % array2               => VV2
+C     Rotated-frame: see note on VelStaDescript above
+      IF ( IFSPROTS.EQ.1 ) THEN
+         VelDescript % array                => UU2_GEO
+         VelDescript % array2               => VV2_GEO
+      ELSE
+         VelDescript % array                => UU2
+         VelDescript % array2               => VV2
+      ENDIF
       VelDescript % array_g              => UU2_g
       VelDescript % array2_g             => VV2_g
       VelDescript % field_name           = 'Vel'
@@ -1729,7 +1751,7 @@ C----------------------------------------------------------------------
 C----------------------------------------------------------------------
 
       SUBROUTINE REAL_FIELD_ALLOCATE( OUTFLAG, VECVAR, NDIM, VALINIT )
-        USE SIZES, ONLY: OFF
+        USE MOD_SIZES, ONLY: OFF
         IMPLICIT NONE
         INTEGER :: OUTFLAG, NDIM
         REAL (8), allocatable:: VECVAR(:)
@@ -1746,7 +1768,7 @@ C----------------------------------------------------------------------
       END SUBROUTINE REAL_FIELD_ALLOCATE
 
       SUBROUTINE INT_FIELD_ALLOCATE( OUTFLAG, IVECVAR, NDIM, VALINIT )
-        USE SIZES, ONLY: OFF
+        USE MOD_SIZES, ONLY: OFF
         IMPLICIT NONE
         INTEGER:: OUTFLAG, NDIM
         INTEGER, allocatable:: IVECVAR(:)
@@ -1770,8 +1792,32 @@ C     R.L. 8/22/05 Subroutine to write primary 2D model output not
 C     including hotstart and harmonic analysis.
 C
 C----------------------------------------------------------------------
+C-----------------------------------------------------------------------
+C     S U B R O U T I N E
+C     U P D A T E  G E O G R A P H I C  O U T P U T  V E L O C I T Y
+C-----------------------------------------------------------------------
+C     When the momentum equations are solved in a rotated spherical
+C     frame (IFSPROTS = 1), the state velocities UU2/VV2 hold components
+C     along the rotated coordinate axes. Analysis-facing output
+C     (fort.62/fort.64 and their max files) is written in geographic
+C     east/north for consistency with the meteorological output and the
+C     harmonic analysis (see updateHarmonicAnalysis), so the components
+C     are re-expressed here before each output pass. Hotstart output is
+C     intentionally left in the rotated frame: it is internal state that
+C     must round-trip through a restart unchanged.
+C-----------------------------------------------------------------------
+      SUBROUTINE updateGeographicOutputVelocity()
+      USE GLOBAL, ONLY : UU2, VV2, UU2_GEO, VV2_GEO, IFSPROTS
+      USE MESH, ONLY : NP, DRVMAP2DSPVEC
+      IMPLICIT NONE
+      IF ( IFSPROTS.NE.1 ) RETURN
+      CALL DRVMAP2DSPVEC( UU2_GEO, VV2_GEO, UU2, VV2, NP,
+     &                    FWD = .FALSE. )
+      END SUBROUTINE updateGeographicOutputVelocity
+C-----------------------------------------------------------------------
+
       SUBROUTINE writeOutput2D(IT,TimeLoc)
-      USE SIZES, ONLY : INPUTDIR, NBYTE, MNWPROC, MYPROC, MNPROC,
+      USE MOD_SIZES, ONLY : INPUTDIR, NBYTE, MNWPROC, MYPROC, MNPROC,
      &                  GLOBALDIR, OFF
       USE GLOBAL, only: nt, noutge, noutgv, noutgw, nws, nrs,
      &   inundationOutput
@@ -1790,8 +1836,11 @@ C----------------------------------------------------------------------
       INTEGER, intent(in) :: IT
       REAL(8), intent(in) :: TimeLoc
       INTEGER :: i,j
+      LOGICAL :: geoVelUpdated ! geographic output velocities refreshed
 
       LOG_SCOPE_TRACED("writeOutput2D", WRITE_OUTPUT_TRACING)
+
+      geoVelUpdated = .false.
 
       do i=1,numOutputDescript2D
          !
@@ -1821,6 +1870,16 @@ C----------------------------------------------------------------------
          if (ptr(i) % descript2D % spoolCounter.ne.
      &       ptr(i) % descript2D % outputTimeStepIncrement) then
             cycle
+         endif
+         !
+         ! Rotated-frame: a velocity output is due this time step, so
+         ! refresh the geographic east/north output velocities (at most
+         ! once per step); a no-op unless IFSPROTS = 1
+         if ( (.not.geoVelUpdated) .and.
+     &        ( (ptr(i) % descript2D % field_name.eq.'Vel') .or.
+     &          (ptr(i) % descript2D % field_name.eq.'VelSta') ) ) then
+            call updateGeographicOutputVelocity()
+            geoVelUpdated = .true.
          endif
          !
          ! if this is station data, compute the solution at the station
@@ -2119,7 +2178,7 @@ C     jgf49.44: Subroutine to write harmonic analysis output files
 C     in serial or in parallel using globalio.
 C----------------------------------------------------------------------
       SUBROUTINE writeHarmonicAnalysisOutput(ITIME)
-      USE SIZES, ONLY : MNHARF, LOCALDIR, GLOBALDIR,
+      USE MOD_SIZES, ONLY : MNHARF, LOCALDIR, GLOBALDIR,
      &                  WRITE_LOCAL_FILES, MNPROC, MYPROC, MNP,
      &                  WRITE_LOCAL_HARM_FILES
 C RJW added MNPROC and MYPROC
@@ -2135,7 +2194,7 @@ C removed from global  myProc, MNPROC,
       USE GLOBAL_IO, ONLY:
      &    open_gbl_file, collectFullDomainArray,
      &    packOne, unpackOne, packTwo, unpackTwo, packMbyNP, unpackMbyNP
-      USE HARM, ONLY :
+      USE MOD_HARMONIC_ANALYSIS, ONLY :
      &    emag, phasede, umag, vmag, phasedu, phasedv, emagt, phaseden,
      &    umagt, vmagt, phasedut, phasedvt, elav_g, elva_g,
      &    xvelav_g, xvelva_g, yvelav_g, yvelva_g,
@@ -2671,9 +2730,9 @@ C     format.
 C     WJP 02.20.2018 Updated to support netcdf
 C-----------------------------------------------------------------------
       SUBROUTINE writeOutHarmonicArrays(lun, sets, mag1, ph1, mag2, ph2)
-      USE SIZES, ONLY : WRITE_LOCAL_FILES, MNPROC, LOCALDIR, GLOBALDIR,
+      USE MOD_SIZES, ONLY : WRITE_LOCAL_FILES, MNPROC, LOCALDIR, GLOBALDIR,
      & MYPROC, HARMDIR, WRITE_LOCAL_HARM_FILES
-      USE HARM, ONLY : nf, nfreq, hafreq, haff, haface, namefr
+      USE MOD_HARMONIC_ANALYSIS, ONLY : nf, nfreq, hafreq, haff, haface, namefr
       USE MESH, ONLY : labels
       USE GLOBAL, ONLY : OutputDataDescript_t, labels_g
       use mod_logging, only: screenMessage, t_log_scope, init_log_scope,
@@ -2786,7 +2845,7 @@ C     output for a 3D run.
 C----------------------------------------------------------------------
       SUBROUTINE initOutput3D(lun, specifier, nset, nPerSet, nPerSet_g,
      &                        tsPeriod, outputShape, recNum)
-      USE SIZES, ONLY : LOCALDIR, GLOBALDIR, MNPROC,
+      USE MOD_SIZES, ONLY : LOCALDIR, GLOBALDIR, MNPROC,
      &   WRITE_LOCAL_FILES, NBYTE, Myproc
 C RJW added myproc
 C MYPROC,
@@ -2927,7 +2986,7 @@ C     jgf48.11 Moved from vsmy.F to write_output.F.
 C     jgf49.43 Rewrote for globalio.
 C-----------------------------------------------------------------------
       SUBROUTINE writeOutput3D(TimeLoc,IT)
-      USE SIZES, ONLY : INPUTDIR, NBYTE, MNWPROC,
+      USE MOD_SIZES, ONLY : INPUTDIR, NBYTE, MNWPROC,
      &    WRITE_LOCAL_FILES, MNPROC, GLOBALDIR, MYPROC
 C RJW added MYPROC
       USE GLOBAL, ONLY : BCFLAG_TEMP,
@@ -2970,7 +3029,8 @@ C
 C
 1099  FORMAT(2X,1pE20.10E3,5X,I10)
 1100  FORMAT(1X,E17.10,1X,I10,32000(2X,E13.6))
-1104  FORMAT(9X,I6,4X,32000(E13.6,2X))
+Casey 140701: Allow for meshes with more than 1M vertices.
+1104  FORMAT(9X,I12,4X,32000(E13.6,2X))
 1105  FORMAT(2X,I8,2X,1pE20.10E3)
 C
       IF (FirstCall.eqv..true.) THEN
@@ -3874,17 +3934,22 @@ C        Check to see if it is time to generate 3D fulldomain density output.
                      IF(BCFLAG_TEMP.NE.0) THEN
                         IF (myProc.eq.0) THEN
                            ALLOCATE(qsurfkp1_g(NP_G))
+Casey 140701: Added the following line?
+                           QSurfkp1Descript % array_g => qsurfkp1_g
                         ENDIF
                         CALL collectFullDomainArray(QSurfKp1Descript,
      &                     packOne, unpackOne)
-                        OPEN(47,FILE=TRIM(GLOBALDIR)//'/'//'fort.47',
-     &                     ACCESS='SEQUENTIAL',POSITION='APPEND')
-                        WRITE(47,1099) TimeLoc,IT
-                        DO NH=1,NP_G
-                           WRITE(47,1105) NH, qsurfkp1_g(NH)
-                        END DO
-                        DEALLOCATE(qsurfkp1_g)
-                        CLOSE(47)
+Casey 140701: Added the check for MYPROC.eq.0.
+                        IF (myProc.eq.0) THEN
+                           OPEN(47,FILE=TRIM(GLOBALDIR)//'/'//'fort.47',
+     &                         ACCESS='SEQUENTIAL',POSITION='APPEND')
+                           WRITE(47,1099) TimeLoc,IT
+                           DO NH=1,NP_G
+                              WRITE(47,1105) NH, qsurfkp1_g(NH)
+                           END DO
+                           DEALLOCATE(qsurfkp1_g)
+                           CLOSE(47)
+                        END IF
                      END IF
                   END IF
                   OPEN(44,FILE=TRIM(GLOBALDIR)//'/'//'fort.44',
@@ -3938,18 +4003,42 @@ C        Check to see if it is time to generate 3D fulldomain density output.
                   I3DGDRec=I3DGDRec+1 ! for the header line
                   CLOSE(44)
                ENDIF
+
 #ifdef ADCNETCDF
             CASE(3,5) ! netcdf
                IF (myProc.eq.0) THEN
                   CALL writeOutArrayNetCDF(44, TimeLoc,
      &               SigTDescript,SalDescript,TempDescript)
-                  IF((IDEN.EQ.3).OR.(IDEN.EQ.4)) THEN
-                     IF(BCFLAG_TEMP.NE.0) THEN
-                       call writeOutArrayNetCDF(47, TimeLoc,
-     &                    QSurfKp1Descript)
-                     ENDIF
-                  ENDIF   
                ENDIF
+
+               IF((IDEN.EQ.3).OR.(IDEN.EQ.4)) THEN
+                  IF(BCFLAG_TEMP.NE.0) THEN
+
+! Seun 030426: In parallel netcdf, gather qsurfkp1 to rank 0 so
+!              QSurfKp1Descript%array_g is valid for writeNodalData.
+                     IF ((MNPROC.GT.1).AND.(WRITE_LOCAL_FILES.eqv..false.)) THEN
+                        IF (myProc.eq.0) THEN
+                           ALLOCATE(qsurfkp1_g(NP_G))
+                           QSurfKp1Descript % array_g => qsurfkp1_g
+                        ENDIF
+                        CALL collectFullDomainArray(QSurfKp1Descript,
+     &                     packOne, unpackOne)
+                     ENDIF
+
+                     IF (myProc.eq.0) THEN
+                        call writeOutArrayNetCDF(47, TimeLoc,
+     &                     QSurfKp1Descript)
+                     ENDIF
+
+                     IF ((MNPROC.GT.1).AND.(WRITE_LOCAL_FILES.eqv..false.)) THEN
+                        IF (myProc.eq.0) THEN
+                           DEALLOCATE(qsurfkp1_g)
+                        ENDIF
+                     ENDIF
+
+                  ENDIF
+               ENDIF
+
 #endif
             CASE DEFAULT
                CALL allMessage(ERROR,
@@ -4190,7 +4279,7 @@ C     comprehensive information found in the OutputDataDescript_t.
 C-----------------------------------------------------------------------
       SUBROUTINE writeOutArray(TimeLoc, it, descript, pack_cmd,
      &                         unpack_cmd)
-      USE SIZES
+      USE MOD_SIZES
       USE GLOBAL, ONLY: OutputDataDescript_t
       use mod_logging, only: allMessage,
      &  t_log_scope, DEBUG, INFO, ERROR
@@ -4201,7 +4290,7 @@ C-----------------------------------------------------------------------
       USE NETCDFIO, ONLY : writeOutArrayNetCDF
 #endif
 #ifdef ADCXDMF
-      USE XDMFIO, ONLY : writeOutArrayXDMF
+      USE MOD_XDMFIO, ONLY : writeOutArrayXDMF
 #endif
       IMPLICIT NONE
 C     args
@@ -4291,7 +4380,7 @@ C-----------------------------------------------------------------------
       SUBROUTINE writeOutArrayMinMax(lun, TimeLoc, it, nrecs_this,
      &                                descript, pack_cmd, unpack_cmd)
 
-      USE SIZES
+      USE MOD_SIZES
       USE GLOBAL, ONLY: OutputDataDescript_t, NP_G, labels_g
       use mod_logging, only: t_log_scope, init_log_scope, allMessage,
      &  logMessage, DEBUG, INFO,
@@ -4428,11 +4517,11 @@ C     write hotstart files.
 C-----------------------------------------------------------------------
       SUBROUTINE writeHotstart(TimeLoc, IT)
 
-      USE SIZES
+      USE MOD_SIZES
       USE GLOBAL
       use mod_logging, only: t_log_scope, init_log_scope, allMessage,
      &  logMessage, DEBUG, INFO, screenUnit
-      USE HARM
+      USE MOD_HARMONIC_ANALYSIS
       USE GLOBAL_IO, ONLY: packOne, unpackOne,
      &    packTwo, unpackTwo, packMbyNP, unpackMbyNP, HEADER_MAX,
      &    collectFullDomainArray
@@ -5197,7 +5286,11 @@ C...
                IHOTSTP = IHOTSTP+12
 C
                do i=1,nfreq+nf
+                  ! The constituent name is stored as two 8-character
+                  ! records, which readBinaryHAHotstart joins back together
                   FNAME=NAMEFR(I)
+                  FNAM8(1)=FNAME(1:8)
+                  FNAM8(2)=FNAME(9:16)
                   WRITE(hss % lun,REC=IHOTSTP+1) FNAM8(1)
                   WRITE(hss % lun,REC=IHOTSTP+2) FNAM8(2)
                   IHOTSTP = IHOTSTP + 2
@@ -5598,7 +5691,7 @@ C     limit of WarnElevDumpLimit.
 C
 C-----------------------------------------------------------------------
       SUBROUTINE WriteWarnElev(TimeLoc, it)
-      USE SIZES
+      USE MOD_SIZES
       USE GLOBAL
       use mod_logging, only: t_log_scope, init_log_scope, allMessage,
      &  DEBUG
@@ -5707,7 +5800,7 @@ C SWAN OUTPUT VARIABLES USED IN WRITE_OUTPUT.F
 C-----------------------------------------------------------------------
 #ifdef CSWAN
       SUBROUTINE initSwanOutput()
-          USE SIZES, ONLY : MNPROC, OFF, ASCII, NETCDF3,
+          USE MOD_SIZES, ONLY : MNPROC, OFF, ASCII, NETCDF3,
      &                       NETCDF4, XDMF, MYPROC
           USE GLOBAL
           USE MESH
@@ -6124,7 +6217,7 @@ C     process (coldstart and hotstart), rather than waiting for the first
 C     call to writeOutput2D().
 C-----------------------------------------------------------------------
       subroutine initInundationOutput()
-      use sizes, only : mnp, globaldir, localdir, write_local_files,
+      use mod_sizes, only : mnp, globaldir, localdir, write_local_files,
      &    OFF, ASCII, NETCDF3, NETCDF4, XDMF, mnproc, myproc, numFormats
       use global, only : nnodecode, np_g, OutputDataDescript_t, noutge,
      &    nodes_lg
@@ -6253,7 +6346,7 @@ C-----------------------------------------------------------------------
 C     jgf52.08.01: Collect data used for inundation output.
 C-----------------------------------------------------------------------
       subroutine collectInundationData(timeloc, it)
-      use sizes, only : mnp
+      use mod_sizes, only : mnp
       use global, only : nodecode, dtdp, eta1, eta2, nt, inunThresh
       use mesh, only : dp, np
       implicit none

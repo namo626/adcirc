@@ -141,11 +141,14 @@ Casey 121019: Added multiplication factor to be used before sending winds to cou
       USE GLOBAL, ONLY :
      &    USE_TVW,TVW_FILE,NOUT_TVW,TOUTS_TVW,TOUTF_TVW,NSPOOL_TVW,
      &    outputWindDrag,slim,windlim,directvelWD,useHF,
+     &    gwceHistoryPrevWet,
      &    Limit_WaveStressGrad,  !tcm v56 2024: added
      &    PFile_inset, Wfile_inset, InsetControlFile, !aman added
      &    SWAN_OutputHS,SWAN_OutputDIR,SWAN_OutputTM01,
      &    SWAN_OutputTPS,SWAN_OutputWIND,SWAN_OutputTM02,
      &    SWAN_OutputTMM10
+Casey 251212: Adding time control.
+     &   ,RunStartDateTime
 
       USE WIND, ONLY :  WindDragLimit,DragLawString,rhoAir,
      &                  initWindModule, 
@@ -272,6 +275,8 @@ C Logicals added for adcprep paths
       NAMELIST /SWANOutputControl/ SWAN_OutputHS, SWAN_OutputDIR,
      &    SWAN_OutputTM01, SWAN_OutputTPS, SWAN_OutputWIND,
      &    SWAN_OutputTM02, SWAN_OutputTMM10
+Casey 251212: Adding time control.
+      NAMELIST /SWANTimeControl/ RunStartDateTime
 
       NAMELIST /metControl/ WindDragLimit,DragLawString,outputWindDrag,rhoAir,
      &                       invertedBarometerOnElevationBoundary,nPowellSearchDomains
@@ -733,6 +738,15 @@ C.....REWIND THE FORT.15 FILE IN ORDER TO PROCESS THE REMAINING PIECES
          SWAN_OutputHS=.TRUE.
          SWAN_OutputTPS=.TRUE.
          SWAN_OutputDIR=.TRUE.
+      ENDIF
+      REWIND(15)
+
+Casey 251212: Adding time control.
+      IOS = 0
+      READ(UNIT=15,NML=SWANTimeControl,IOSTAT=IOS)
+      IF (IOS.ne.0) THEN
+         write(*,*)"INFO: The SWANTimeControl namelist was not found."
+         RunStartDateTime = "-99999"
       ENDIF
       REWIND(15)
 
@@ -1671,7 +1685,7 @@ C
       ! metadata from the fort.15 file is triggered.
       !-----------------------------------------------------------------
       subroutine setFormatUsage(idum)
-      use sizes, only : NETCDF3, NETCDF4, XDMF
+      use mod_sizes, only : NETCDF3, NETCDF4, XDMF
       implicit none
       integer, intent(in) :: idum
 

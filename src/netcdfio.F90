@@ -57,7 +57,7 @@
 !                                            files. Added in fort.51-54.nc
 !=================================================================
 module NETCDFIO
-   use SIZES, only: OFF, ASCII, SPARSE_ASCII, NETCDF3, NETCDF4, XDMF
+   use MOD_SIZES, only: OFF, ASCII, SPARSE_ASCII, NETCDF3, NETCDF4, XDMF
    use NETCDF_ERROR, only: CHECK_ERR
    use mod_logging, only: DEBUG, ECHO, INFO, WARNING, ERROR, &
                           screenMessage, logMessage, allMessage, t_log_scope, init_log_scope
@@ -561,7 +561,7 @@ contains
 !     station.
 !-----------------------------------------------------------------------
    subroutine initStationFile(sta, descript1, reterr)
-      use SIZES, only: MNPROC
+      use MOD_SIZES, only: MNPROC
       use ADC_CONSTANTS, only: RAD2DEG
       use GLOBAL, only: SNAMLEN, OutputDataDescript_t, &
                         NWS, STATNAME, STATNAMEV, &
@@ -606,8 +606,8 @@ contains
                                   descript1, reterr)
 
 !     if we didn't need to create a file, update metadata and return
-!     !jgf52.08.22: Only update metadata if running in serial; in
-!     !parallel the metadata was updated by adcprep
+!jgf52.08.22: Only update metadata if running in serial; in
+!parallel the metadata was updated by adcprep
       if (sta%myFile%createFile .eqv. .false.) then
          if ((reterr .eqv. .false.) .and. (mnproc == 1)) then
             call updateMetaData(sta%ncid, sta%myFile)
@@ -637,7 +637,7 @@ contains
          sta%station_data_dims_3D(1) = sta%num_sta_dim_id
          sta%station_data_dims_3D(2) = sta%num_v_nodes_dim_id
          sta%station_data_dims_3D(3) = sta%myTime%timenc_dim_id
-!     !WJP 02.20.2018 Writing in constituent information for harmonic file
+!WJP 02.20.2018 Writing in constituent information for harmonic file
       elseif (any(stationLunsHA == descript1%lun)) then
          call defineHarmonicAnalysisParametersInNetcdfFile(descript1, stationdat=sta)
       end if
@@ -675,12 +675,12 @@ contains
          iret = nf90_def_var(sta%ncid, 'sigmat', NF90_DOUBLE, &
                              sta%station_data_dims_3D, sta%u_station_data_id)
          call check_err(iret)
-         if ((IDEN == 2) .or. (IDEN == 4)) then
+         if ((abs(IDEN) == 2) .or. (abs(IDEN) == 4)) then
             iret = nf90_def_var(sta%ncid, 'salinity', NF90_DOUBLE, &
                                 sta%station_data_dims_3D, sta%v_station_data_id)
             call check_err(iret)
          end if
-         if ((IDEN == 3) .or. (IDEN == 4)) then
+         if ((abs(IDEN) == 3) .or. (abs(IDEN) == 4)) then
             iret = nf90_def_var(sta%ncid, 'temperature', NF90_DOUBLE, &
                                 sta%station_data_dims_3D, sta%w_station_data_id)
             call check_err(iret)
@@ -699,7 +699,7 @@ contains
          call putUnitsAttribute(sta%ncid, sta%u_station_data_id, &
                                 "kg/m^3", "n/a")
          ! salinity
-         if ((IDEN == 2) .or. (IDEN == 4)) then
+         if ((abs(IDEN) == 2) .or. (abs(IDEN) == 4)) then
             att_text = &
                'station water column vertically varying salinity'
             iret = nf90_put_att(sta%ncid, &
@@ -715,7 +715,7 @@ contains
                                    "PSU", "n/a")
          end if
          ! temperature
-         if ((IDEN == 3) .or. (IDEN == 4)) then
+         if ((abs(IDEN) == 3) .or. (abs(IDEN) == 4)) then
             att_text = &
                'station water column vertically varying temperature'
             iret = nf90_put_att(sta%ncid, &
@@ -958,7 +958,7 @@ contains
          iret = nf90_def_var(sta%ncid, 'v-vel-phs', NF90_DOUBLE, &
                              sta%station_data_dims, sta%hg_v_station_data_id)
          call check_err(iret)
-!              ! u amp
+! u amp
          iret = nf90_put_att(sta%ncid, sta%ha_u_station_data_id, &
                              'long_name', &
                              'station tidal harmonic amplitude of east/west velocity')
@@ -975,7 +975,7 @@ contains
          iret = nf90_put_att(sta%ncid, sta%ha_u_station_data_id, &
                              'dry_Value', doubleval)
          call check_err(iret)
-!              ! u phs
+! u phs
          iret = nf90_put_att(sta%ncid, sta%hg_u_station_data_id, &
                              'long_name', &
                              'station tidal harmonic phase of east/west velocity')
@@ -992,7 +992,7 @@ contains
          iret = nf90_put_att(sta%ncid, sta%hg_u_station_data_id, &
                              'dry_Value', doubleval)
          call check_err(iret)
-!              ! v amp
+! v amp
          iret = nf90_put_att(sta%ncid, sta%ha_v_station_data_id, &
                              'long_name', &
                              'station tidal harmonic amplitude of north/south velocity')
@@ -1009,7 +1009,7 @@ contains
          iret = nf90_put_att(sta%ncid, sta%ha_v_station_data_id, &
                              'dry_Value', doubleval)
          call check_err(iret)
-!              ! v phs
+! v phs
          iret = nf90_put_att(sta%ncid, sta%hg_v_station_data_id, &
                              'long_name', &
                              'station tidal harmonic phase of north/south velocity')
@@ -1103,7 +1103,7 @@ contains
             iret = nf90_put_att(sta%ncid, sta%u_station_data_id, &
                                 'positive', 'right')
             call check_err(iret)
-!              ! v
+! v
             iret = nf90_put_att(sta%ncid, sta%v_station_data_id, &
                                 'long_name', &
                                 'station water column vertically averaged velocity ' &
@@ -1365,12 +1365,12 @@ contains
             iret = nf90_def_var_deflate(sta%ncid, sta%u_station_data_id, &
                                         1, 1, 2)
             call check_err(iret)
-            if ((IDEN == 2) .or. (IDEN == 4)) then
+            if ((abs(IDEN) == 2) .or. (abs(IDEN) == 4)) then
                iret = nf90_def_var_deflate(sta%ncid, &
                                            sta%v_station_data_id, 1, 1, 2)
                call check_err(iret)
             end if
-            if ((IDEN == 3) .or. (IDEN == 4)) then
+            if ((abs(IDEN) == 3) .or. (abs(IDEN) == 4)) then
                iret = nf90_def_var_deflate(sta%ncid, &
                                            sta%w_station_data_id, 1, 1, 2)
                call check_err(iret)
@@ -1443,7 +1443,7 @@ contains
       iret = nf90_put_var(sta%ncid, sta%y_id, sta%y)
       call check_err(iret)
 
-!     !WJP 02.20.2018 Store const name(s)
+!WJP 02.20.2018 Store const name(s)
       if (any(stationLunsHA == descript1%lun)) then
          call addHarmonicAnalysisParametersToNetcdfFile(sta%ncid)
       end if
@@ -1462,7 +1462,7 @@ contains
 !     full domain data.
 !-----------------------------------------------------------------------
    subroutine initNodalDataFile(dat, descript1, reterr)
-      use SIZES, only: MNWPROC, MNPROC, MYPROC
+      use MOD_SIZES, only: MNWPROC, MNPROC, MYPROC
       use GLOBAL, only: OutputDataDescript_t, NWS, C3D, IDEN, NE_G, NP_G
       use GLOBAL_3DVS, only: NFEN
       use MESH, only: ICS
@@ -1533,7 +1533,7 @@ contains
       end if
       call defineMeshVariables(dat%ncid, dat%myMesh, dat%myFile)
 
-!     !WJP 02.20.2018 Writing in constituent information for harmonic file
+!WJP 02.20.2018 Writing in constituent information for harmonic file
       if (any(nodalLunsHA == descript1%lun)) then
          call defineHarmonicAnalysisParametersinNetcdfFile(descript1, nodaldat=dat)
       end if
@@ -1547,12 +1547,12 @@ contains
          iret = nf90_def_var(dat%ncid, 'sigmat', NF90_DOUBLE, &
                              dat%nodal_data_dims_3D, dat%u_nodal_data_id)
          call check_err(iret)
-         if ((IDEN == 2) .or. (IDEN == 4)) then
+         if ((abs(IDEN) == 2) .or. (abs(IDEN) == 4)) then
             iret = nf90_def_var(dat%ncid, 'salinity', NF90_DOUBLE, &
                                 dat%nodal_data_dims_3D, dat%v_nodal_data_id)
             call check_err(iret)
          end if
-         if ((IDEN == 3) .or. (IDEN == 4)) then
+         if ((abs(IDEN) == 3) .or. (abs(IDEN) == 4)) then
             iret = nf90_def_var(dat%ncid, 'temperature', NF90_DOUBLE, &
                                 dat%nodal_data_dims_3D, dat%w_nodal_data_id)
             call check_err(iret)
@@ -1569,7 +1569,7 @@ contains
          call putUnitsAttribute(dat%ncid, dat%u_nodal_data_id, &
                                 "kg/m^3", "n/a")
          ! salinity
-         if ((IDEN == 2) .or. (IDEN == 4)) then
+         if ((abs(IDEN) == 2) .or. (abs(IDEN) == 4)) then
             att_text = "water column vertically varying salinity"
             iret = nf90_put_att(dat%ncid, dat%v_nodal_data_id, &
                                 'long_name', trim(att_text))
@@ -1582,7 +1582,7 @@ contains
                                    "PSU", "PSU")
          end if
          ! temperature
-         if ((IDEN == 3) .or. (IDEN == 4)) then
+         if ((abs(IDEN) == 3) .or. (abs(IDEN) == 4)) then
             att_text = "water column vertically varying temperature"
             iret = nf90_put_att(dat%ncid, dat%w_nodal_data_id, &
                                 'long_name', trim(att_text))
@@ -3610,12 +3610,12 @@ contains
             iret = nf90_def_var_deflate(dat%ncid, dat%u_nodal_data_id, &
                                         1, 1, 2)
             call check_err(iret)
-            if ((IDEN == 2) .or. (IDEN == 4)) then
+            if ((abs(IDEN) == 2) .or. (abs(IDEN) == 4)) then
                iret = nf90_def_var_deflate(dat%ncid, dat%v_nodal_data_id, &
                                            1, 1, 2)
                call check_err(iret)
             end if
-            if ((IDEN == 3) .or. (IDEN == 4)) then
+            if ((abs(IDEN) == 3) .or. (abs(IDEN) == 4)) then
                iret = nf90_def_var_deflate(dat%ncid, dat%w_nodal_data_id, &
                                            1, 1, 2)
                call check_err(iret)
@@ -3641,7 +3641,7 @@ contains
             iret = nf90_def_var_deflate(dat%ncid, dat%v_nodal_data_id, &
                                         1, 1, 2)
             call check_err(iret)
-!        !WJP 02.20.2018: added fort.53-54 harmonic outputs
+!WJP 02.20.2018: added fort.53-54 harmonic outputs
          case (53)
             iret = nf90_def_var_deflate(dat%ncid, dat%ha_nodal_data_id, &
                                         1, 1, 2)
@@ -3817,7 +3817,7 @@ contains
 !-----------------------------------------------------------------------
    subroutine addHarmonicAnalysisParametersToNetcdfFile(ncid)
       use GLOBAL, only: OutputDataDescript_t
-      use HARM, only: NAMEFR, HAFREQ, HAFF, HAFACE
+      use MOD_HARMONIC_ANALYSIS, only: NAMEFR, HAFREQ, HAFF, HAFACE
       implicit none
       integer, intent(IN) :: ncid
       integer :: dmy
@@ -3842,7 +3842,7 @@ contains
 !-----------------------------------------------------------------------
    subroutine createNetCDFOutputFile(ncid, myFile, myTime, &
                                      descript, ret_error, static_time_length)
-      use SIZES, only: globaldir
+      use MOD_SIZES, only: globaldir
       use GLOBAL, only: OutputDataDescript_t, IHOT
       use mod_logging, only: allMessage
 #ifdef CMPI
@@ -3870,13 +3870,13 @@ contains
       case (68)
          myFile%filename = trim(globaldir)//'/fort.68.nc'
       case default
-!        ! trim(globaldir) has already been prepended to
-!        ! descript%file_name
+! trim(globaldir) has already been prepended to
+! descript%file_name
          myFile%filename = trim(descript%file_name)//'.nc'
       end select
-!     !jgfdebug
-!     !write(6,*) 'myFile%filename=',trim(myFile%filename),
-!     !&  ' descript%file_name=',trim(descript%file_name)
+!jgfdebug
+!write(6,*) 'myFile%filename=',trim(myFile%filename),
+!&  ' descript%file_name=',trim(descript%file_name)
 !
 !     jgf49.17.02: Simplified the criteria for creating a new netCDF
 !     output file: coldstart, overwrite upon hotstart, or output
@@ -4284,7 +4284,7 @@ contains
 !-----------------------------------------------------------------------
    subroutine writeStationData(sta, lun, descript1, timesec, &
                                descript2, descript3, descript4)
-      use SIZES, only: MNPROC
+      use MOD_SIZES, only: MNPROC
       use GLOBAL, only: OutputDataDescript_t, IDEN
       implicit none
 
@@ -4353,7 +4353,7 @@ contains
          end if
          call check_err(iret)
 
-         if ((iden == 2) .or. (iden == 4)) then
+         if ((abs(iden) == 2) .or. (abs(iden) == 4)) then
             iret = nf90_inq_varid(sta%ncid, "salinity", &
                                   sta%v_station_data_id)
             call check_err(iret)
@@ -4367,7 +4367,7 @@ contains
 
             call check_err(iret)
          end if
-         if ((iden == 3) .or. (iden == 4)) then
+         if ((abs(iden) == 3) .or. (abs(iden) == 4)) then
             iret = nf90_inq_varid(sta%ncid, "temperature", &
                                   sta%w_station_data_id)
             call check_err(iret)
@@ -4603,7 +4603,7 @@ contains
 !-----------------------------------------------------------------------
    subroutine writeNodalData(dat, lun, descript1, timesec, &
                              descript2, descript3, descript4)
-      use SIZES, only: MNPROC, MYPROC
+      use MOD_SIZES, only: MNPROC, MYPROC
       use GLOBAL, only: OutputDataDescript_t, NODECODE, IDEN
 
       implicit none
@@ -4656,12 +4656,12 @@ contains
       case (44)
          iret = nf90_inq_varid(dat%ncid, "sigmat", dat%u_nodal_data_id)
          call check_err(iret)
-         if ((iden == 2) .or. (iden == 4)) then
+         if ((abs(iden) == 2) .or. (abs(iden) == 4)) then
             iret = nf90_inq_varid(dat%ncid, "salinity", &
                                   dat%v_nodal_data_id)
             call check_err(iret)
          end if
-         if ((iden == 3) .or. (iden == 4)) then
+         if ((abs(iden) == 3) .or. (abs(iden) == 4)) then
             iret = nf90_inq_varid(dat%ncid, "temperature", &
                                   dat%w_nodal_data_id)
             call check_err(iret)
@@ -4880,7 +4880,7 @@ contains
          end if
          call check_err(iret)
 
-         if ((iden == 2) .or. (iden == 4)) then
+         if ((abs(iden) == 2) .or. (abs(iden) == 4)) then
             if (MNPROC == 1) then
                iret = nf90_put_var(dat%ncid, dat%v_nodal_data_id, &
                                    descript2%array2D, start3D, kount3D)
@@ -4890,7 +4890,7 @@ contains
             end if
             call check_err(iret)
          end if
-         if ((iden == 3) .or. (iden == 4)) then
+         if ((abs(iden) == 3) .or. (abs(iden) == 4)) then
             if (MNPROC == 1) then
                iret = nf90_put_var(dat%ncid, dat%w_nodal_data_id, &
                                    descript3%array2D, start3D, kount3D)
@@ -5805,8 +5805,8 @@ contains
 !     jgf49.35 Sets up netCDF variables for hotstarting harmonic analysis.
 !-----------------------------------------------------------------------
    subroutine initNetCDFHotstartHarmonic(lun, GLOELVDescript, STAELVDescript, STAULVDescript, err)
-      use SIZES, only: MNHARF
-      use HARM, only: NHASE, NHASV, NHAGE, NHAGV
+      use MOD_SIZES, only: MNHARF
+      use MOD_HARMONIC_ANALYSIS, only: NHASE, NHASV, NHAGE, NHAGV
       use GLOBAL, only: OutputDataDescript_t
       implicit none
 
@@ -6176,7 +6176,7 @@ contains
 !     means and variances calculations.
 !-----------------------------------------------------------------------
    subroutine initNetCDFHotstartHarmonicMeansVariances(lun, ELAVDescript, reterror)
-      use HARM, only: NHAGE, NHAGV
+      use MOD_HARMONIC_ANALYSIS, only: NHAGE, NHAGV
       use GLOBAL, only: OutputDataDescript_t
       implicit none
 
@@ -6409,7 +6409,7 @@ contains
 !     jgf49.49.02 Sets up netCDF variables for hotstarting 3D.
 !-----------------------------------------------------------------------
    subroutine initNetCDFHotstart3D(lun, netcdf_format)
-      use SIZES, only: MNPROC
+      use MOD_SIZES, only: MNPROC
       use GLOBAL, only: OutputDataDescript_t, IDEN
       use GLOBAL_3DVS, only: NFEN
       implicit none
@@ -6559,7 +6559,7 @@ contains
          hs%density3D%nodal_data_dims_3D(2) = hs%myMesh%num_v_nodes_dim_id
          hs%density3D%nodal_data_dims_3D(3) = hs%myTime%timenc_dim_id
       end if
-      if (IDEN == 1) then
+      if (abs(IDEN) == 1) then
          iret = nf90_def_var(hs%ncid, 'sigt', NF90_DOUBLE, &
                              hs%density3D%nodal_data_dims_3D, hs%density3D%u_nodal_data_id)
          call check_err(iret)
@@ -6571,7 +6571,7 @@ contains
                              '_FillValue', doubleval)
          call check_err(iret)
       end if
-      if ((IDEN == 2) .or. (IDEN == 4)) then
+      if ((abs(IDEN) == 2) .or. (abs(IDEN) == 4)) then
          iret = nf90_def_var(hs%ncid, 'salinity', NF90_DOUBLE, &
                              hs%density3D%nodal_data_dims_3D, &
                              hs%density3D%v_nodal_data_id)
@@ -6584,12 +6584,12 @@ contains
                              '_FillValue', doubleval)
          call check_err(iret)
       end if
-      if ((IDEN == 3) .or. (IDEN == 4)) then
+      if ((abs(IDEN) == 3) .or. (abs(IDEN) == 4)) then
          iret = nf90_def_var(hs%ncid, 'temperature', NF90_DOUBLE, &
                              hs%density3D%nodal_data_dims_3D, &
                              hs%density3D%w_nodal_data_id)
          call check_err(iret)
-         att_text = "salinity"
+         att_text = "temperature"
          iret = nf90_put_att(hs%ncid, hs%density3D%w_nodal_data_id, &
                              'long_name', trim(att_text))
          call check_err(iret)
@@ -6692,17 +6692,17 @@ contains
          iret = nf90_def_var_deflate(hs%ncid, hs%bsy%nodal_data_id, &
                                      1, 1, 2)
          call check_err(iret)
-         if (IDEN == 1) then
+         if (abs(IDEN) == 1) then
             iret = nf90_def_var_deflate(hs%ncid, &
                                         hs%density3D%u_nodal_data_id, 1, 1, 2)
             call check_err(iret)
          end if
-         if ((IDEN == 2) .or. (IDEN == 4)) then
+         if ((abs(IDEN) == 2) .or. (abs(IDEN) == 4)) then
             iret = nf90_def_var_deflate(hs%ncid, &
                                         hs%density3D%v_nodal_data_id, 1, 1, 2)
             call check_err(iret)
          end if
-         if ((IDEN == 3) .or. (IDEN == 4)) then
+         if ((abs(IDEN) == 3) .or. (abs(IDEN) == 4)) then
             iret = nf90_def_var_deflate(hs%ncid, &
                                         hs%density3D%w_nodal_data_id, 1, 1, 2)
             call check_err(iret)
@@ -6805,7 +6805,7 @@ contains
                                   NodeCodeDescript, NOFFDescript, H1_HS_Descript, &
                                   H2_HS_Descript, RS1Descript, RS2Descript, SWANRS1Descript, &
                                   SWANRS2Descript, timesec, it)
-      use SIZES, only: globaldir, mnproc
+      use MOD_SIZES, only: globaldir, mnproc
       use GLOBAL, only: OutputDataDescript_t, im, nscoue, imhs, &
                         nscouv, nscouc, nscoum, &
                         nscouge, nscougv, nscougc, nscougw, nrs
@@ -7141,11 +7141,11 @@ contains
                                           GLOELVDescript, STAELVDescript, &
                                           GLOULVDescript, GLOVLVDescript, &
                                           STAULVDescript, STAVLVDescript)
-      use SIZES, only: MNHARF, MNPROC
+      use MOD_SIZES, only: MNHARF, MNPROC
       use GLOBAL, only: OutputDataDescript_t, NSTAE_G, NSTAV_G
-      use HARM, only: nz, nf, mm, nhase, nhasv, nhage, nhagv, icall, &
-                      nfreq, timeud, itud, namefr, hafreq, haff, &
-                      haface, ha, icha
+      use MOD_HARMONIC_ANALYSIS, only: nz, nf, mm, nhase, nhasv, nhage, nhagv, icall, &
+                                       nfreq, timeud, itud, namefr, hafreq, haff, &
+                                       haface, ha, icha
       implicit none
 
       integer, intent(in) :: lun
@@ -7416,9 +7416,9 @@ contains
                                                         ELAVDescript, ELVADescript, &
                                                         XVELAVDescript, YVELAVDescript, &
                                                         XVELVADescript, YVELVADescript)
-      use SIZES, only: MNPROC
+      use MOD_SIZES, only: MNPROC
       use GLOBAL, only: OutputDataDescript_t
-      use HARM, only: nhage, nhagv, ntsteps
+      use MOD_HARMONIC_ANALYSIS, only: nhage, nhagv, ntsteps
       implicit none
 
       integer, intent(in) :: lun
@@ -7556,7 +7556,7 @@ contains
    subroutine writeNetCDFHotstart3D(lun, DUUDescript, &
                                     DUVDescript, DVVDescript, UUDescript, VVDescript, &
                                     BSXDescript, BSYDescript)
-      use SIZES, only: MNPROC
+      use MOD_SIZES, only: MNPROC
       use GLOBAL, only: OutputDataDescript_t
       use GLOBAL_3DVS, only: n3dsd, i3dsdrec, n3dsv, i3dsvrec, &
                              n3dst, i3dstrec, n3dgd, i3dgdrec, n3dgv, i3dgvrec, &
@@ -7733,7 +7733,7 @@ contains
 !     of rank 2.
 !-----------------------------------------------------------------------
    subroutine writeNetCDFHotstart3DVar(lun, descript)
-      use SIZES, only: MNPROC
+      use MOD_SIZES, only: MNPROC
       use GLOBAL, only: OutputDataDescript_t
       implicit none
 
@@ -7806,7 +7806,7 @@ contains
          call check_err(iret)
       case ("Temperature")
          iret = nf90_inq_varid(hs%ncid, "temperature", &
-                               hs%density3D%nodal_data_id)
+                               hs%density3D%w_nodal_data_id)
          call check_err(iret)
          if (MNPROC == 1) then
             iret = nf90_put_var(hs%ncid, &
@@ -7902,7 +7902,7 @@ contains
 !     jgf49.17.02 Reads data from the hotstart file.
 !-----------------------------------------------------------------------
    subroutine readNetCDFHotstart(lun, timeLoc)
-      use SIZES, only: globaldir, mnproc
+      use MOD_SIZES, only: globaldir, mnproc
       use GLOBAL, only: OutputDataDescript_t, imhs, iths, nscoue, &
                         nscouv, nscouc, nscoum, nscouge, nscougv, nscougc, &
                         nscougw, ETA1, ETA2, EtaDisc, &
@@ -7938,7 +7938,7 @@ contains
 !
       hs%myMesh => adcircMesh
       hs%myFile%fileFound = .false.
-!     ! create file name
+! create file name
       write (fext, '(i0)') lun
       hs%myFile%filename = trim(globaldir)//'/fort.'//trim(fext)//'.nc'
       call logMessage(INFO, 'Opening hot start file "' &
@@ -7986,10 +7986,10 @@ contains
       iret = nf90_get_var(hs%ncid, hs%myTime%timenc_id, &
                           hs%myTime%timenc, starti, counti)
       call check_err(iret)
-!     ! set timeLoc in hstart.F to the current time in the hotstart file
+! set timeLoc in hstart.F to the current time in the hotstart file
       timeLoc = hs%myTime%timenc(hs%myFile%record_counter)
-!     !
-!     ! get array variable ids
+!
+! get array variable ids
       iret = nf90_inq_varid(hs%ncid, "zeta1", hs%zeta1%nodal_data_id)
       call check_err(iret)
       iret = nf90_inq_varid(hs%ncid, "zeta2", hs%zeta2%nodal_data_id)
@@ -8227,7 +8227,7 @@ contains
 !     limitation.
 !-----------------------------------------------------------------------
    subroutine readAndMapToSubdomainMaxMinNetCDF(descript, timeloc)
-      use sizes, only: mnproc, myproc
+      use mod_sizes, only: mnproc, myproc
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
       use global, only: OutputDataDescript_t, nfover
       use mod_logging, only: allMessage, logMessage
@@ -8745,15 +8745,15 @@ contains
 !     jgf49.44.11 Reads harmonic analysis data from the hotstart file.
 !-----------------------------------------------------------------------
    subroutine readNetCDFHotstartHarmonic(lun)
-      use SIZES, only: mnproc
+      use MOD_SIZES, only: mnproc, MNHARF
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
       use GLOBAL, only: OutputDataDescript_t, &
                         IMAP_STAE_LG, NSTAE, IMAP_STAV_LG, NSTAV
-      use HARM, only: GLOELV, STAELV, GLOULV, GLOVLV, STAULV, STAVLV, &
-                      NHASE, NHASV, NHAGE, NHAGV, MNHARF, ICHA, INZ, &
-                      INZ, INF, IMM, INSTAE, INSTAV, INHASE, INHASV, &
-                      INHASE, INHAGE, INHAGV, ICALL, INFREQ, TIMEUD, &
-                      ITUD, HA, INAMEFR, INP, IFF, IFACE, IFREQ
+      use MOD_HARMONIC_ANALYSIS, only: GLOELV, STAELV, GLOULV, GLOVLV, STAULV, STAVLV, &
+                                       NHASE, NHASV, NHAGE, NHAGV, ICHA, INZ, &
+                                       INZ, INF, IMM, INSTAE, INSTAV, INHASE, INHASV, &
+                                       INHASE, INHAGE, INHAGV, ICALL, INFREQ, TIMEUD, &
+                                       ITUD, HA, INAMEFR, INP, IFF, IFACE, IFREQ
 
       implicit none
 
@@ -9062,11 +9062,11 @@ contains
 !     jgf49.44.11 Reads harmonic analysis data from the hotstart file.
 !-----------------------------------------------------------------------
    subroutine readNetCDFHotstartHarmonicMeansVariances(lun)
-      use SIZES, only: MNPROC
+      use MOD_SIZES, only: MNPROC
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
       use GLOBAL, only: OutputDataDescript_t
-      use HARM, only: ELAV, ELVA, XVELAV, YVELAV, XVELVA, YVELVA, &
-                      NTSTEPS, NHAGE, NHAGV
+      use MOD_HARMONIC_ANALYSIS, only: ELAV, ELVA, XVELAV, YVELAV, XVELVA, YVELVA, &
+                                       NTSTEPS, NHAGE, NHAGV
 
       implicit none
 
@@ -9186,7 +9186,7 @@ contains
 !     jgf49.48.03 Reads 3D data from the hotstart file.
 !-----------------------------------------------------------------------
    subroutine readNetCDFHotstart3D(lun)
-      use SIZES, only: MNPROC
+      use MOD_SIZES, only: MNPROC
       use GLOBAL, only: OutputDataDescript_t, IDEN, &
                         duu1, duv1, dvv1, uu2, vv2, bsx1, bsy1
       use GLOBAL_3DVS, only: q, nfen, sigt, sal, temp, wz, q20, &
@@ -9407,7 +9407,7 @@ contains
                                             nfen, hs%myMesh%num_nodes, hs%turbulence3D%u_nodal_data_id, &
                                             subdomain_reals=q20)
          call mapFullDomainToSubdomainNPByM(hs%ncid, &
-                                            nfen, hs%myMesh%num_nodes, hs%velocity3D%v_nodal_data_id, &
+                                            nfen, hs%myMesh%num_nodes, hs%turbulence3D%v_nodal_data_id, &
                                             subdomain_reals=l)
       end if
 
@@ -9585,7 +9585,7 @@ contains
          iret = nf90_def_var(ncid, 'nbdv', NF90_INT, &
                              myMesh%nbdvnc_dims(1), myMesh%nbdvnc_id)
          call check_err(iret)
-!        !jgf50.44: Turn on compression if this is a netcdf4 formatted file.
+!jgf50.44: Turn on compression if this is a netcdf4 formatted file.
 #ifdef NETCDF_CAN_DEFLATE
          if (myFile%ncformat == ior(NF90_CLASSIC_MODEL, NF90_NETCDF4)) then
             iret = nf90_def_var_deflate(ncid, myMesh%nvdllnc_id, &
@@ -9643,7 +9643,7 @@ contains
             end if
          end if
 
-!        !jgf50.44: Turn on compression if this is a netcdf4 formatted file.
+!jgf50.44: Turn on compression if this is a netcdf4 formatted file.
 #ifdef NETCDF_CAN_DEFLATE
          if (myFile%ncformat == ior(NF90_CLASSIC_MODEL, NF90_NETCDF4)) then
             iret = nf90_def_var_deflate(ncid, myMesh%nvellnc_id, &
@@ -10499,7 +10499,7 @@ contains
       nfen_p, iden_p, islip_p, kp_p, z0s_p, z0b_p, theta1_p, theta2_p, &
       ievc_p, evmin_p, evcon_p, alp1_p, alp2_p, alp3_p, igc_p, nlsd_p, &
       nvsd_p, nltd_p, nvtd_p, alp4_p, C3D_p, RUNID_p)
-      use SIZES, only: myproc
+      use MOD_SIZES, only: myproc
       use MESH, only: X, Y, SLAM, SFEA, NM, DP, ICS, &
                       SLAM0, SFEA0, AGRID
       use BOUNDARIES, only: NBOU, NVEL, NOPE, NBVV, NVDLL, NBDV, NVELL, &
@@ -10532,7 +10532,7 @@ contains
       integer, intent(in) :: NP_G_p
       real(8), intent(in) :: SLAM0_p
       real(8), intent(in) :: SFEA0_p
-      integer, intent(in) :: NBVV_p(:, :)
+      integer, intent(in) :: NBVV_p(:, 0:) !...Columns from 0, as allocated by adcprep
       integer, intent(in) :: NVDLL_p(:)
       integer, intent(in) :: NBDV_p(:, :)
       integer, intent(in) :: NVELL_p(:)
@@ -10634,7 +10634,10 @@ contains
       SLAM0 = SLAM0_p
       SFEA0 = SFEA0_p
       allocate (NBVV(NBOU_p, 0:NVEL_p))
-      NBVV = NBVV_p
+      ! A section, so NBVV keeps its bounds: a whole-array assignment would
+      ! reallocate it to the shape of NBVV_p (adcprep's is wider) with lower
+      ! bound 1, shifting every node by one column.
+      NBVV(:, :) = NBVV_p(1:NBOU_p, 0:NVEL_p)
       allocate (NVDLL(NOPE_p))
       NVDLL = NVDLL_p
       allocate (NBDV(NOPE_p, NETA_p))

@@ -46,8 +46,6 @@ module MESSENGER
    type(MPI_Comm) :: COMM_COMP ! COMMUNICATOR FOR COMPUTATION
    type(MPI_Group) :: GROUP_WORLD, GROUP_COMP !, GROUP_WRITER_ONLY
    type(MPI_Group), allocatable :: GROUP_WRITER(:) ! GROUPS FOR GLOBAL FILE WRITING
-   type(MPI_Group), allocatable :: GROUP_WRITEH(:) ! GROUPS FOR HOTSTART FILE WRITING !st3 100711
-   type(MPI_Group), allocatable :: GROUP_HSLEEP(:) ! GROUPS FOR HOTSTART FILE WRITING !st3 100711
    logical, allocatable :: RESNODE(:)
 
    integer, allocatable :: IPROC(:), NNODELOC(:), NNODSEND(:), &
@@ -67,10 +65,16 @@ module MESSENGER
    integer, allocatable :: INDX(:)
    real(8), allocatable :: SENDBUF(:, :), RECVBUF(:, :)
    complex(8), allocatable :: SENDBUF_COMPLEX(:, :), RECVBUF_COMPLEX(:, :)
+   !...UPDATER_SUBSET: for each neighbor, the marked nodes among the ones sent to it and
+   !   taken from it (MSG_SUBSET_SETUP), and their buffers
+   logical :: SUBSET_LISTS = .false.
+   integer, parameter :: TAG_SUBSET = 101
+   integer :: SUBSET_MAXV = 0
+   integer, allocatable :: SUBSET_SCNT(:), SUBSET_RCNT(:), SUBSET_SIDX(:, :), SUBSET_RIDX(:, :)
+   real(8), allocatable :: SUBSET_SBUF(:, :), SUBSET_RBUF(:, :)
    !jgf50.82: Create a flag for unrecoverable issue on a subdomain
    logical :: subdomainFatalError = .false. ! true if mpi_abort should be called
    logical :: writers_active = .false.
-   logical :: hs_writers_active = .false.
 
    public :: MSG_INIT, MSG_FINI, MSG_TABLE, MSG_START, UPDATEI, UPDATER, &
              MSG_RScalar_Reduce, MSG_BARRIER, MSG_RBCASTD, MSG_RBCAST, &
@@ -78,8 +82,8 @@ module MESSENGER
              WetDrySum, MapToSubdomainIntMpi, AllNodes, ps3dots, ps2dots, &
              msg_imax, updatec3d, updater_w_perbc, mapToSubdomainrealmpi, &
              updater3d, updatem4r, psdot, subdomainFatalError, tag, &
-             mpi_comm_adcirc, writers_active, hs_writers_active, resnode, &
-             msg_abort, neighproc, nnodrecv, irecvloc
+             mpi_comm_adcirc, writers_active, resnode, &
+             msg_abort, neighproc, nnodrecv, irecvloc, msg_subset_setup, updater_subset
 
 contains
 
@@ -100,8 +104,8 @@ contains
       use mpi_f08, only: MPI_COMM_WORLD, MPI_Comm_dup, &
                          MPI_Comm_size, MPI_Comm_rank, MPI_Group_incl, MPI_Comm_create, &
                          MPI_Comm_group, MPI_Init, MPI_Comm
-      use SIZES, only: MNALLPROC, MNPROC, MYPROC, MNWPROH, MNWPROC
-      use GLOBAL, only: COMM_WRITER, COMM_WRITEH, COMM_HSLEEP, WRITER_ID, COMM
+      use MOD_SIZES, only: MNALLPROC, MNPROC, MYPROC, MNWPROC
+      use GLOBAL, only: COMM_WRITER, WRITER_ID, COMM
       use mod_logging, only: t_log_scope, init_log_scope, screenMessage, allMessage
 #if defined(MESSENGER_TRACE) || defined(ALL_TRACE)
       use mod_logging, only: DEBUG
@@ -110,7 +114,6 @@ contains
       type(MPI_Comm), optional, intent(in) :: MPI_COMM_IN
       integer :: I
       integer, allocatable :: RANKS(:) ! array of mpi ranks for compute processors
-      integer :: IRANK_SLEEP(2) !st3 100711  for hsfile
 
       LOG_SCOPE_TRACED("msg_init", MESSENGER_TRACING)
 
@@ -128,8 +131,7 @@ contains
       call MPI_COMM_SIZE(MPI_COMM_ADCIRC, MNALLPROC, IERR) ! Get number of procs
       call MPI_COMM_RANK(MPI_COMM_ADCIRC, MYPROC, IERR) ! Get MPI rank
 
-      MNPROC = MNALLPROC - MNWPROC & ! MNALLPROC = MNPROC + MNWPROC
-               - MNWPROH !             + MNWPROH  !st3 100711 for hsfile
+      MNPROC = MNALLPROC - MNWPROC ! MNALLPROC = MNPROC + MNWPROC
 
       allocate (RANKS(MNPROC + 1))
 
@@ -167,36 +169,6 @@ contains
             end if
          end do
       end if
-      !st3 for hsfile 05.14.2010
-#ifdef ADCNETCDF
-      MNWPROH = 0 !jgfdebug20120215: why is this here?
-#endif
-#ifndef CMPI
-      MNWPROH = 0
-#endif
-      if (MNWPROH > 0) then
-         IRANK_SLEEP(1) = 0
-         allocate (GROUP_WRITEH(MNWPROH), COMM_WRITEH(MNWPROH))
-         allocate (GROUP_HSLEEP(MNWPROH), COMM_HSLEEP(MNWPROH))
-         do I = 1, MNWPROH
-            RANKS(MNPROC + 1) = MNPROC + MNWPROC - 1 + I
-
-            call MPI_GROUP_INCL(GROUP_WORLD, MNPROC + 1, RANKS, &
-                                GROUP_WRITEH(I), IERR)
-            call MPI_COMM_CREATE(MPI_COMM_ADCIRC, GROUP_WRITEH(I), &
-                                 COMM_WRITEH(I), IERR)
-
-            IRANK_SLEEP(2) = MNPROC + MNWPROC - 1 + I
-            call MPI_GROUP_INCL(GROUP_WORLD, 2, IRANK_SLEEP, &
-                                GROUP_HSLEEP(I), IERR)
-            call MPI_COMM_CREATE(MPI_COMM_ADCIRC, GROUP_HSLEEP(I), &
-                                 COMM_HSLEEP(I), IERR)
-
-            if (MYPROC == MNPROC + MNWPROC - 1 + I) then
-               WRITER_ID = I
-            end if
-         end do
-      end if
       deallocate (RANKS)
       COMM = COMM_COMP
 
@@ -211,13 +183,14 @@ contains
    !  vjp  8/29/1999
    !---------------------------------------------------------------------
    subroutine MSG_FINI(DO_MPI_FINALIZE)
-      use mpi_f08, only: MPI_Send, MPI_INTEGER, MPI_Barrier, MPI_Abort, MPI_Finalize, &
+      use mpi_f08, only: MPI_Send, MPI_INTEGER, MPI_Abort, MPI_Finalize, &
                          MPI_COMM_WORLD
 
-      use SIZES, only: MNWPROC, MYPROC, MNPROC, MNWPROH
-      use GLOBAL, only: SIG_TERM, COMM_WRITER, COMM_WRITEH, COMM_HSLEEP, &
+      use MOD_SIZES, only: MNWPROC, MYPROC, MNPROC
+      use GLOBAL, only: SIG_TERM, COMM_WRITER, &
                         CPL2STWAVE, Flag_ElevError, Flag_VelError
       use mod_logging, only: t_log_scope, init_log_scope, allMessage
+      use ADC_CONSTANTS, only: ADCIRC_EXIT_FAILURE
       implicit none
       logical, optional, intent(in) :: DO_MPI_FINALIZE
       integer :: I
@@ -235,21 +208,11 @@ contains
          end if
       end if
 
-      if (MNWPROH > 0 .and. hs_writers_active) then !st3 100711 for hsfile
-         if (MYPROC == 0) then
-            do I = 1, MNWPROH
-               write (16, *) 'PROC ', MYPROC, ' IS SENDING SIG_TERM TO HSWRITER', &
-                  I
-               call MPI_BARRIER(COMM_HSLEEP(I))
-               call MPI_SEND(SIG_TERM, 1, MPI_INTEGER, MNPROC, &
-                             TAG, COMM_WRITEH(I))
-            end do
-         end if
-      end if
-
       if (subdomainFatalError .eqv. .true.) then
          write (*, *) 'PROC ', MYPROC, ' IS ABORTING MPI_COMM_ADCIRC DUE TO FATAL ERROR'
-         call MPI_ABORT(MPI_COMM_ADCIRC, MYPROC)
+         ! The error code becomes mpirun's exit status, so it must be
+         ! nonzero; the rank number would be 0 on processor 0
+         call MPI_ABORT(MPI_COMM_ADCIRC, ADCIRC_EXIT_FAILURE)
       end if
 
       ! tcm v51.32  added a "go nuclear" option for killing
@@ -261,13 +224,13 @@ contains
          if (Flag_ElevError .eqv. .true.) then
             write (*, *) 'PROC ', MYPROC, &
                ' IS ABORTING MPI_COMM_WORLD DUE TO ELEVATION ERROR'
-            call mpi_abort(mpi_comm_world, myproc)
+            call mpi_abort(mpi_comm_world, ADCIRC_EXIT_FAILURE)
          end if
          ! DMW 202401 Check for velocity exceeding error level
          if (Flag_VelError .eqv. .true.) then
             write (*, *) 'PROC ', MYPROC, &
                ' IS ABORTING MPI_COMM_WORLD DUE TO VELOCITY ERROR'
-            call mpi_abort(mpi_comm_world, myproc)
+            call mpi_abort(mpi_comm_world, ADCIRC_EXIT_FAILURE)
          end if
       end if
 
@@ -305,7 +268,7 @@ contains
    subroutine MSG_TABLE(NSTA3DD_IN, NSTA3DV_IN, NSTA3DT_IN, &
                         NSTA3DD_G_OUT, NSTA3DV_G_OUT, NSTA3DT_G_OUT, &
                         IMAP_STA3DD_LG_OUT, IMAP_STA3DV_LG_OUT, IMAP_STA3DT_LG_OUT)
-      use SIZES, only: MNE, MNP, INPUTDIR, MYPROC
+      use MOD_SIZES, only: MNE, MNP, INPUTDIR, MYPROC
       use GLOBAL, only: IMAP_EL_LG, NODES_LG, FileFmtVersion, NP_G, NE_G, &
                         NSTAE, NSTAV, NSTAM, NSTAC, NSTAE_G, NSTAV_G, NSTAM_G, NSTAC_G, &
                         C3D, CMP_VERSION_NUMBERS, IMAP_STAE_LG, IMAP_STAV_LG, &
@@ -509,7 +472,7 @@ contains
    !  vjp  10/01/2006
    !---------------------------------------------------------------------
    subroutine MSG_START()
-      use SIZES, only: MNP, MNFEN
+      use MOD_SIZES, only: MNP, MNFEN
       use GLOBAL, only: C3D
       use mod_logging, only: t_log_scope, init_log_scope, allMessage
       implicit none
@@ -817,7 +780,7 @@ contains
    !---------------------------------------------------------------------
    subroutine UPDATEM4R(M4R)
       use mpi_f08, only: MPI_Irecv, MPI_Isend, MPI_Waitsome, MPI_DOUBLE_PRECISION
-      use SIZES, only: MNP
+      use MOD_SIZES, only: MNP
       use GLOBAL, only: COMM
       use mod_logging, only: t_log_scope, init_log_scope, allMessage
 #if defined(MESSENGER_TRACE) || defined(ALL_TRACE)
@@ -941,6 +904,140 @@ contains
          end if
       end if
    end subroutine UPDATER_W_PERBC
+
+   !---------------------------------------------------------------------
+   !  MSG_SUBSET_SETUP: the nodes UPDATER_SUBSET exchanges, the ones
+   !  marked (MARK > 0.5) by their owners. On return MARK holds the
+   !  owners' marks at the ghost nodes too. MAXV: the most vectors one
+   !  UPDATER_SUBSET call passes. With periodic boundaries UPDATER_SUBSET
+   !  exchanges every node (UPDATER_W_PERBC). A collective call.
+   !---------------------------------------------------------------------
+   subroutine MSG_SUBSET_SETUP(MARK, MAXV)
+      use global, only: NPERSEG
+      implicit none
+      real(8), intent(INOUT) :: MARK(:)
+      integer, intent(IN) :: MAXV
+      real(8) :: dum(1)
+      integer :: i, j, ms, mr
+
+      dum = 0.d0
+      call UPDATER(MARK, dum, dum, 1)
+      SUBSET_LISTS = NPERSEG <= 0
+      if (.not. SUBSET_LISTS) return
+      if (allocated(SUBSET_SCNT)) then
+         deallocate (SUBSET_SCNT, SUBSET_RCNT, SUBSET_SIDX, SUBSET_RIDX, SUBSET_SBUF, SUBSET_RBUF)
+      end if
+      allocate (SUBSET_SCNT(NEIGHPROC), SUBSET_RCNT(NEIGHPROC))
+      SUBSET_SCNT = 0
+      SUBSET_RCNT = 0
+      do j = 1, NEIGHPROC
+         do i = 1, NNODSEND(j)
+            if (MARK(ISENDLOC(i, j)) > 0.5d0) SUBSET_SCNT(j) = SUBSET_SCNT(j) + 1
+         end do
+         do i = 1, NNODRECV(j)
+            if (MARK(IRECVLOC(i, j)) > 0.5d0) SUBSET_RCNT(j) = SUBSET_RCNT(j) + 1
+         end do
+      end do
+      ms = max(1, maxval(SUBSET_SCNT))
+      mr = max(1, maxval(SUBSET_RCNT))
+      SUBSET_MAXV = max(1, MAXV)
+      allocate (SUBSET_SIDX(ms, NEIGHPROC), SUBSET_RIDX(mr, NEIGHPROC))
+      allocate (SUBSET_SBUF(SUBSET_MAXV*ms, NEIGHPROC), SUBSET_RBUF(SUBSET_MAXV*mr, NEIGHPROC))
+      SUBSET_SCNT = 0
+      SUBSET_RCNT = 0
+      do j = 1, NEIGHPROC
+         do i = 1, NNODSEND(j)
+            if (MARK(ISENDLOC(i, j)) < 0.5d0) cycle
+            SUBSET_SCNT(j) = SUBSET_SCNT(j) + 1
+            SUBSET_SIDX(SUBSET_SCNT(j), j) = ISENDLOC(i, j)
+         end do
+         do i = 1, NNODRECV(j)
+            if (MARK(IRECVLOC(i, j)) < 0.5d0) cycle
+            SUBSET_RCNT(j) = SUBSET_RCNT(j) + 1
+            SUBSET_RIDX(SUBSET_RCNT(j), j) = IRECVLOC(i, j)
+         end do
+      end do
+   end subroutine MSG_SUBSET_SETUP
+
+   !---------------------------------------------------------------------
+   !  UPDATER_SUBSET: the ghost nodes of MSG_SUBSET_SETUP's set take
+   !  their owners' values in the N1 columns of V1 and the N2 of V2
+   !  (N1 + N2 <= MAXV); the other nodes keep theirs. Messages go only
+   !  between the neighbors that share such nodes, so a subdomain without
+   !  them sends and waits for nothing.
+   !---------------------------------------------------------------------
+   subroutine UPDATER_SUBSET(NN, V1, N1, V2, N2)
+      use mpi_f08, only: MPI_Irecv, MPI_Isend, MPI_Waitall, MPI_STATUSES_IGNORE, &
+                         MPI_DOUBLE_PRECISION
+      use GLOBAL, only: COMM
+      implicit none
+      integer, intent(IN) :: NN, N1, N2
+      real(8), intent(INOUT) :: V1(NN, N1), V2(NN, N2)
+      type(MPI_Request), allocatable :: req(:)
+      integer :: j, k, l, m, nr
+      real(8) :: dum(1)
+
+      if (.not. SUBSET_LISTS) then
+         dum = 0.d0
+         do l = 1, N1
+            call UPDATER_W_PERBC(V1(:, l), dum, dum, 1)
+         end do
+         do l = 1, N2
+            call UPDATER_W_PERBC(V2(:, l), dum, dum, 1)
+         end do
+         return
+      end if
+      if (N1 + N2 > SUBSET_MAXV) then
+         block
+            use mod_logging, only: allMessage, ERROR
+            call allMessage(ERROR, "UPDATER_SUBSET: more vectors than MSG_SUBSET_SETUP's MAXV.")
+         end block
+         call MSG_ABORT()
+      end if
+      allocate (req(2*NEIGHPROC))
+      nr = 0
+      do j = 1, NEIGHPROC
+         if (SUBSET_RCNT(j) == 0) cycle
+         nr = nr + 1
+         call MPI_Irecv(SUBSET_RBUF(1, j), SUBSET_RCNT(j)*(N1 + N2), MPI_DOUBLE_PRECISION, &
+                        IPROC(j), TAG_SUBSET, COMM, req(nr))
+      end do
+      do j = 1, NEIGHPROC
+         if (SUBSET_SCNT(j) == 0) cycle
+         m = 0
+         do l = 1, N1
+            do k = 1, SUBSET_SCNT(j)
+               m = m + 1
+               SUBSET_SBUF(m, j) = V1(SUBSET_SIDX(k, j), l)
+            end do
+         end do
+         do l = 1, N2
+            do k = 1, SUBSET_SCNT(j)
+               m = m + 1
+               SUBSET_SBUF(m, j) = V2(SUBSET_SIDX(k, j), l)
+            end do
+         end do
+         nr = nr + 1
+         call MPI_Isend(SUBSET_SBUF(1, j), m, MPI_DOUBLE_PRECISION, IPROC(j), TAG_SUBSET, COMM, &
+                        req(nr))
+      end do
+      call MPI_Waitall(nr, req, MPI_STATUSES_IGNORE)
+      do j = 1, NEIGHPROC
+         m = 0
+         do l = 1, N1
+            do k = 1, SUBSET_RCNT(j)
+               m = m + 1
+               V1(SUBSET_RIDX(k, j), l) = SUBSET_RBUF(m, j)
+            end do
+         end do
+         do l = 1, N2
+            do k = 1, SUBSET_RCNT(j)
+               m = m + 1
+               V2(SUBSET_RIDX(k, j), l) = SUBSET_RBUF(m, j)
+            end do
+         end do
+      end do
+   end subroutine UPDATER_SUBSET
    !..... DW
    !
    !---------------------------------------------------------------------
@@ -953,7 +1050,7 @@ contains
    !---------------------------------------------------------------------
    subroutine UPDATER3D(VEC)
       use mpi_f08, only: MPI_Irecv, MPI_Isend, MPI_Waitsome, MPI_DOUBLE_PRECISION
-      use SIZES, only: MNP, MNFEN
+      use MOD_SIZES, only: MNP, MNFEN
       use GLOBAL, only: COMM
       use mod_logging, only: t_log_scope, init_log_scope, allMessage
 #if defined(MESSENGER_TRACE) || defined(ALL_TRACE)
@@ -1019,7 +1116,7 @@ contains
    !---------------------------------------------------------------------
    subroutine UPDATEC3D(VEC)
       use mpi_f08, only: MPI_Irecv, MPI_Isend, MPI_Waitsome, MPI_DOUBLE_COMPLEX
-      use SIZES, only: MNP, MNFEN
+      use MOD_SIZES, only: MNP, MNFEN
       use GLOBAL, only: COMM
       use mod_logging, only: t_log_scope, init_log_scope, allMessage
 #if defined(MESSENGER_TRACE) || defined(ALL_TRACE)
@@ -1236,7 +1333,7 @@ contains
    !---------------------------------------------------------------------
    subroutine ALLNODES(TOTNODES)
       use mpi_f08, only: MPI_Allreduce, MPI_INTEGER, MPI_SUM
-      use SIZES, only: MNP
+      use MOD_SIZES, only: MNP
       use GLOBAL, only: COMM
       use mod_logging, only: t_log_scope, init_log_scope, allMessage
       implicit none
@@ -1268,7 +1365,7 @@ contains
       ! reading the same file at the same time
       !---------------------------------------------------------------------
       use mpi_f08, only: MPI_Bcast, MPI_DOUBLE_PRECISION
-      use SIZES, only: MYPROC
+      use MOD_SIZES, only: MYPROC
       use GLOBAL, only: COMM
       use mod_logging, only: t_log_scope, init_log_scope, allMessage
 #if defined(MESSENGER_TRACE) || defined(ALL_TRACE)
@@ -1305,7 +1402,7 @@ contains
       ! reading the same file at the same time
       !---------------------------------------------------------------------
       use mpi_f08, only: MPI_Bcast, MPI_INTEGER
-      use SIZES, only: MYPROC
+      use MOD_SIZES, only: MYPROC
       use GLOBAL, only: COMM
       use mod_logging, only: t_log_scope, init_log_scope, allMessage
       implicit none
@@ -1635,9 +1732,9 @@ contains
    subroutine MSG_ABORT()
       use mpi_f08, only: MPI_Abort
       use global, only: comm
+      use ADC_CONSTANTS, only: ADCIRC_EXIT_FAILURE
       implicit none
-      integer :: myerrcode
-      call MPI_Abort(comm, myerrcode)
+      call MPI_Abort(comm, ADCIRC_EXIT_FAILURE)
    end subroutine MSG_ABORT
 
 end module MESSENGER

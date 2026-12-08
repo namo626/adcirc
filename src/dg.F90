@@ -1,7 +1,7 @@
 
 MODULE DG
 
-   USE SIZES, only: mne, mnp, mneta, mnbfr, mnei, mnffr, mnbfr
+   USE mod_sizes, only: mne, mnp, mneta, mnbfr, mnei, mnffr, mnbfr
 
    implicit none
    private
@@ -503,12 +503,11 @@ CONTAINS
 
       use adc_constants, only: G, rad2deg
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
-      use sizes, only: myproc, mnffr
+      use mod_sizes, only: myproc, mnffr
       USE GLOBAL, only: ftiminc, eta2, efa, emo, noff, h2, &
                         qnin1, qnam, qnph, qnin2, qtime1, h0, ifwind, nbfr, nffr, &
                         nstae, nstav, corif, xel, xev, yel, yev, nne, nnv,  peta1, peta2, &
                         IM, nolica, nolicat, nolifa, ihot, statim
-      USE wetdry, only: computeWettingAndDrying
       USE NodalAttributes, ONLY: STARTDRY, FRIC, GeoidOffset, &
                                  LoadGeoidOffset, LoadManningsN, ManningsN
 #ifdef CMPI
@@ -1923,7 +1922,7 @@ CONTAINS
       !.....Use appropriate modules
 
       !USE GLOBAL
-      use sizes, only: myproc
+      use mod_sizes, only: myproc
       use mesh, only: NM, NE, neitabele, nneighele
       use boundaries, only: nvel, ibconn, nvell, nbou, nope, nvdll, nbdv, &
                             nbv, nbvv, lbcodei, ibtype_orig

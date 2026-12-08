@@ -164,7 +164,7 @@
       USE SwanBraggScat                                                   41.80
       USE SwanQCM                                                         41.90
       USE SwanGriddata                                                    40.80
-!PUN      USE SIZES, ONLY: MNPROC      
+!PUN      USE MOD_SIZES, ONLY: MNPROC      
 !PUN      USE MESSENGER                                                       40.95
 !ADC      USE Couple2Adcirc                                                   41.20
 !ADC      USE Couple2Swan, ONLY: ComputeRadiationStresses,                    41.20
@@ -894,7 +894,7 @@
             IF (IOUTES .GT. ITEST) ITEST = IOUTES
 !ADC
 !ADC!           --- perform output of SWAN quantities                         41.20
-!ADC            CALL SwanOutput ( ITIME, IT )
+!ADC            CALL SwanOutput ()
 !ADC!           --- write the SWAN hot-start file, if necessary               41.20
 !ADC            IF ( WriteSwanHotStart ) THEN
 !ADC               CALL BACKUP ( AC2,SPCSIG,SPCDIR,KGRPNT,XCGRID,YCGRID )
@@ -6162,7 +6162,7 @@
       USE SWCOMM2                                                         40.41
       USE SWCOMM3                                                         40.41
       USE M_PARALL                                                        40.31
-!PUN      USE SIZES, ONLY: MNPROC
+!PUN      USE MOD_SIZES, ONLY: MNPROC
 !
 !
 !   --|-----------------------------------------------------------|--

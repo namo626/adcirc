@@ -491,7 +491,7 @@ C
   80  FORMAT(A80)
   81  FORMAT(I10,1x,A120)
   82  FORMAT(2(I10),1x,A120)
- 1100 FORMAT(I10,32000(2X,E16.8))
+ 1100 FORMAT(I10,32000(2X,ES24.16E3))
 C
       call memory_status()
       RETURN
@@ -912,7 +912,7 @@ C     ----------------------------------------------------------------
       subroutine processNodalAttr(NAttr, NumCol, mode, sdu, SDNumND,
      &   startProc, endProc, naType,AttrName)!tgaf13mod
       use pre_global
-      use sizes, only : ASCII, XDMF
+      use mod_sizes, only : ASCII, XDMF
       use nodalattributes, only : na
       implicit none
 C
@@ -1061,7 +1061,7 @@ C
  1001 FORMAT('ERROR: The Nodal Attributes File (unit 13)')
  1021 FORMAT('contains invalid name: ',A80)
  1031 FORMAT('WARNING: Processed only one column of unrecognized ',A80)
- 1100 FORMAT(I10,32000(2X,E16.8))
+ 1100 FORMAT(I10,32000(2X,ES24.16E3))
  1101 FORMAT(I10,32000(2X,I10))
 C
       RETURN
@@ -1076,7 +1076,7 @@ C---------------------------------------------------------------------------
       use pre_global, only : useNodalAttrNames, nnodg, nnodp, nproc
       use memory_usage
       use nodalattributes
-      use sizes, only : naFileName
+      use mod_sizes, only : naFileName
       implicit none
 
       integer(8) :: nbytes = 0
@@ -1652,7 +1652,7 @@ c
      &                     LABELS(IMAP_NOD_LG(NNEP(3,J,IPROC),IPROC))
           ENDDO
  43       FORMAT(2I8)
- 44       FORMAT(I8,3(E20.12))
+ 44       FORMAT(I8,3(1X,ES24.16E3))
  45       FORMAT(I8,I2,3(I9))
 C
 C--Write Open Boundary Data
@@ -1766,9 +1766,9 @@ C
       ENDDO
 C
   80  FORMAT(A80)
-  81  FORMAT(I8,2X,E13.6,2X,E13.6)
-  82  FORMAT(I8,2X,I8,2X,E13.6,2X,E13.6,2X,E13.6)
-  83  FORMAT(I8,2X,I8,6(2X,E13.6))
+  81  FORMAT(I8,2X,ES24.16E3,2X,ES24.16E3)
+  82  FORMAT(I8,2X,I8,2X,ES24.16E3,2X,ES24.16E3,2X,ES24.16E3)
+  83  FORMAT(I8,2X,I8,6(2X,ES24.16E3))
   84  FORMAT(I8,2X,I8)
   90  FORMAT(1X,A6,5I8)
 C
@@ -1790,7 +1790,7 @@ C---------------------------------------------------------------------------C
       USE PRE_GLOBAL
       use memory_usage
       USE PREP_WEIR
-      USE HARM, ONLY : NAMEFR
+      USE MOD_HARMONIC_ANALYSIS, ONLY : NAMEFR
       use subprep, only : subdomainOn, found_sm_nml ! NCSU Subdomain Modeling
       use nodalattributes, only : outputTau0
       IMPLICIT NONE
@@ -2278,6 +2278,10 @@ C
            write(15,*) '! -- Begin SWAN Output Control Namelist --'
            write(15,SWANOutputControl)
            write(15,*) '! -- End SWAN Output Control Namelist --'
+Casey 251212: Adding time control.
+           write(15,*) '! -- Begin SWAN Time Control Namelist --'
+           write(15,SWANTimeControl)
+           write(15,*) '! -- End SWAN Time Control Namelist --'
          endif
 
 ! tcm v50.79 Changed so that metControl namelist is only written if it was found in the
@@ -2370,8 +2374,8 @@ Casey 180318: Added NWS=13
              write(15,'(a,L3,a)') " UniformResMoonSunTimeData = ",
      &        UniformResMoonSunTimeData, "," 
              write(15,'(a,L3,a)') " IncludeNutation = ", IncludeNutation, ","
-             write(15,'(a,F15.9,a)') " k2Value = ", k2Value, ","
-             write(15,'(a,F15.9,a)') " h2Value = ", h2Value," /"
+             write(15,'(a,ES24.16E3,a)') " k2Value = ", k2Value, ","
+             write(15,'(a,ES24.16E3,a)') " h2Value = ", h2Value," /"
          END IF
 
          ! NCSU Subdomain Modeling
@@ -2392,7 +2396,7 @@ Casey 180318: Added NWS=13
 
          ! wet dry control
          if (foundWetDryControlNameList) then
-            WRITE(15,'(a,l,a,l,a,l,a,l,a,i1,a,f15.4,a,l,a,l,a,l,a)')
+            WRITE(15,'(a,l,a,l,a,l,a,l,a,i1,a,ES24.16E3,a,l,a,l,a,l,a,l,a)')
      &         "&wetDryControl outputNodeCode=",outputNodeCode,
      &         " outputNOFF=",outputNOFF," noffActive=",noffActive,
      &         " StatPartWetFix=",StatPartWetFix,
@@ -2401,12 +2405,13 @@ C....    DMW 202207 Add in options for controlling slope/wind limiting and "new"
      &         " slim=",slim,
      &         " windlim=",windlim,
      &         " directvelWD=",directvelWD,
-     &         " useHF=",useHF," /"
+     &         " useHF=",useHF,
+     &         " gwceHistoryPrevWet=",gwceHistoryPrevWet," /"
 C....    DMW
          endif
          ! jgf52.08.02: inundation output control
          if (foundInundationOutputControlNamelist) then
-            write(15,'(a,l,a,f15.8,a)')
+            write(15,'(a,l,a,ES24.16E3,a)')
      &       '&inundationOutputControl inundationOutput=',
      &       inundationOutput,' inunThresh=',inunThresh," /"
          endif
@@ -2419,7 +2424,7 @@ c...     tcm v52.30.01 additions for Smag_Control Namelist
          ENDIF
          ! jgf: dynamicWaterlevel control namelist
          if (foundCorrectionControlNamelist) then
-            write(15,'(a,a, a,a, a,i0, a,f15.8, a,a, a,f20.8, a,f20.8, a)')
+            write(15,'(a,a, a,a, a,i0, a,ES24.16E3, a,a, a,ES24.16E3, a,ES24.16E3, a)')
      &       '&dynamicWaterLevelCorrectionControl dynamicWaterLevelCorrectionFileName="',
      &       trim(adjustl(dynamicWaterLevelCorrectionFileName)),
      &       '",  dynamicWaterLevelCorrectionMethod="',
@@ -2434,7 +2439,7 @@ c...     tcm v52.30.01 additions for Smag_Control Namelist
 
 C....    SB VEW1D channel control namelist
          if (foundVEW1DChannelControlNamelist) then
-            write(15,'(a,l,a,f15.8,a,f15.8,a,f15.8,a,f15.8,a,f15.8,a)')
+            write(15,'(a,l,a,ES24.16E3,a,ES24.16E3,a,ES24.16E3,a,ES24.16E3,a,ES24.16E3,a)')
      &       '&VEW1DChannelControl activateVEW1DChannelWetPerimeter=',
      &       activateVEW1DChannelWetPerimeter,
      &       ', barmin64_subm=',BARMIN64_SUBM,
@@ -2443,6 +2448,12 @@ C....    SB VEW1D channel control namelist
      &       ', barslim64_elem=',BARSLIM64_ELEM,
      &       ', barslim64_edge=',BARSLIM64_EDGE,
      &       ' /'
+         endif
+         if (foundBoundaryControlNamelist) then
+            write(15,'(a,l1,a,l1,a,l1,a)')
+     &       '&boundaryControl IMPLICIT_WEIR=', IMPLICIT_WEIR,
+     &       ', WEIR_TOTAL_HEAD=', WEIR_TOTAL_HEAD,
+     &       ', WEIR_PAIR_BLOCK_JACOBI=', WEIR_PAIR_BLOCK_JACOBI, ' /'
          endif
 
 C...     wjp additions for WarnElev Namelist
@@ -2480,10 +2491,10 @@ c...     wjp additions for density Control Namelist
             write(15,'(A,L,A)') 'useInflow = ',useInflow,','
             write(15,'(A,I0,A)') 'windspeed_averaging_minute = ',
      &                           windspeed_averaging_minute,','
-            write(15,'(A,F6.2,A)') 'w_cool = ',w_cool,','
+            write(15,'(A,ES24.16E3,A)') 'w_cool = ',w_cool,','
             write(15,'(A,L,A)') 'CkCd_calc = ',CkCd_calc,','
-            write(15,'(A,F6.2,A)') 'CkCd = ',CkCd,','
-            write(15,'(A,F6.2,A)') 'WindMultiplier = ',WindMultiplier,','
+            write(15,'(A,ES24.16E3,A)') 'CkCd = ',CkCd,','
+            write(15,'(A,ES24.16E3,A)') 'WindMultiplier = ',WindMultiplier,','
             write(15,'(A)') '/'
             write(15,*) '! -- End nws8 Control NameList --'
          ENDIF
@@ -3300,6 +3311,10 @@ C---------------------------------------------------------------------------
       INTEGER PROC_NO ! proc number is 20 unless specified 
       INTEGER K, IPROCR, INDXR
       LOGICAL REMOVED
+      INTEGER, PARAMETER :: maxOpenFiles = 256
+      INTEGER startProc
+      INTEGER endProc
+      INTEGER deltaProc
 
       proc_no = 20;
       FLUX_NUM = EXIST_FLUX
@@ -3310,64 +3325,76 @@ C     Open full domain and subdomain fort.20 files
          write(*,*) 'FLUX_NUM = ',FLUX_NUM 
       endif  
 
-      CALL OpenPrepFiles(proc_no, 'aperiodic flux boundary       ',
-     &     1, nproc, SDU, Success)
-      IF (.not.Success) THEN
-         WRITE(*,*) 'WARNING: Unit 20 files not preprocessed.'
-         RETURN ! note early return
-      ENDIF
-c
-c     Write Increment into all flux files
-c
-      READ(proc_no,*) FLUX_INC
-      DO IPROC=1,NPROC
-         WRITE(SDU(IPROC),*) FLUX_INC
-      ENDDO
 C
-C     jgf45.12 Write each full domain nodal flux value into each of the
-C     subdomains that that full domain node maps to. The full domain
-C     node may map to more than one subdomain node if it falls on a
-C     boundary between subdomains (ghost nodes).
+C     Perform decomposition over a range of subdomains, a batch at a time,
+C     so that we never hold more than maxOpenFiles subdomain files open.
+C     The full domain file is re-read once per batch.
+      startProc = 1
+      DO WHILE ( startProc .le. nproc )
+         deltaProc = nproc - startProc
+         IF ( deltaProc .gt. maxOpenFiles ) deltaProc = maxOpenFiles
+         endProc = startProc + deltaProc
 C
-      DO WHILE(.TRUE.)
-         DO I = 1, FLUX_NUM             ! loop through full domain flow nodes
-!            READ(20,*,END=40) FLUX_VAL ! get a flo val for this f.d. flow node
-            READ(proc_no,'(A80)',END=40) FLUX_MSG ! get a flo val for this f.d. flow node
-            if (sponge) then
-               INDX = nodeNumSP(I) 
-            else
-               INDX = FLUX14_ARY(I)      ! get full domain flow node number
-            endif
-            DO J=1, ITOTPROC(INDX)    ! loop over subdomains for 1 f.d. node
-               IPROC2 = IMAP_NOD_GL2(2*(J-1)+1,INDX) ! find next subdomain
-               DO IPROC=1, NPROC
-                  IF (IPROC.EQ.IPROC2) THEN ! full domain node maps to this s.d.
-                     ! Checking if the node has been removed as a hanging land
-                     ! boundary node.
+C        Open full domain and this batch of subdomain fort.20 files.
+         CALL OpenPrepFiles(proc_no, 'aperiodic flux boundary       ',
+     &        startProc, endProc, SDU, Success)
+         IF (.not.Success) THEN
+            WRITE(*,*) 'WARNING: Unit 20 files not preprocessed.'
+            RETURN ! note early return
+         ENDIF
+c
+c        Write Increment into this batch of flux files
+c
+         READ(proc_no,*) FLUX_INC
+         DO IPROC=startProc,endProc
+            WRITE(SDU(IPROC),*) FLUX_INC
+         ENDDO
+C
+C        jgf45.12 Write each full domain nodal flux value into each of the
+C        subdomains that that full domain node maps to. The full domain
+C        node may map to more than one subdomain node if it falls on a
+C        boundary between subdomains (ghost nodes). Only subdomains in the
+C        current batch [startProc,endProc] are written here.
+C
+         DO WHILE(.TRUE.)
+            DO I = 1, FLUX_NUM          ! loop through full domain flow nodes
+               READ(proc_no,'(A80)',END=40) FLUX_MSG ! flo val for this node
+               if (sponge) then
+                  INDX = nodeNumSP(I)
+               else
+                  INDX = FLUX14_ARY(I)   ! get full domain flow node number
+               endif
+               DO J=1, ITOTPROC(INDX)  ! loop over subdomains for 1 f.d. node
+                  IPROC2 = IMAP_NOD_GL2(2*(J-1)+1,INDX) ! find next subdomain
+                  IF (IPROC2.GE.startProc .AND. IPROC2.LE.endProc) THEN
+                     ! Checking if the node has been removed as a hanging
+                     ! land boundary node.
                      REMOVED = .FALSE.
                      DO K=1, NNBVVGRP
                         IPROCR = NBVVGRP(1,K)
                         INDXR  = NBVVGRP(2,K)
-                        IF (IPROC.EQ.IPROCR.AND.INDX.EQ.INDXR) THEN
+                        IF (IPROC2.EQ.IPROCR.AND.INDX.EQ.INDXR) THEN
                            REMOVED = .TRUE.
                            EXIT
                         ENDIF
                      END DO
-                     ! Write the flux value to the subdomain file
-                     ! if this node is not removed as a hanging land boundary node
-                     IF (.NOT.REMOVED) THEN 
-                        !WRITE(SDU(IPROC),50) FLUX_VAL
-                        WRITE(SDU(IPROC),'(A)') TRIM(FLUX_MSG)
+                     ! Write the flux value to the subdomain file if this
+                     ! node is not removed as a hanging land boundary node
+                     IF (.NOT.REMOVED) THEN
+                        WRITE(SDU(IPROC2),'(A)') TRIM(FLUX_MSG)
                      ENDIF
                   ENDIF
                END DO
             END DO
-         END DO
-      ENDDO
- 40   CLOSE (proc_no)
-      DO IPROC=1, NPROC
-         CLOSE (SDU(IPROC))
-      ENDDO
+         ENDDO
+C
+C        Close full domain and this batch of subdomain files.
+ 40      CLOSE (proc_no)
+         DO IPROC=startProc, endProc
+            CLOSE (SDU(IPROC))
+         ENDDO
+         startProc = endProc + 1
+      END DO
 
       IF (allocated(FLUX14_ARY)) then
         DEALLOCATE (FLUX14_ARY)
@@ -3662,7 +3689,7 @@ C
  270  FORMAT(A270)
  1010 FORMAT(' File ',A60,/,' WAS NOT FOUND!  Try again',/)
  1011 FORMAT(' File ',A60,/,' WAS FOUND!  Opening & Processing file',/)
- 1100 FORMAT(I8,3E13.5)
+ 1100 FORMAT(I8,3(1X,ES24.16E3))
  1101 FORMAT(' #')
 c----------------------------------------------------------------------------
       END SUBROUTINE PREP22
@@ -3737,7 +3764,7 @@ C
          CLOSE(SDU(IPROC))
       ENDDO
 
- 1100 FORMAT(I8,2E13.5)
+ 1100 FORMAT(I8,2(1X,ES24.16E3))
  1101 FORMAT (' #')
 
  99   RETURN
@@ -4130,7 +4157,7 @@ C
          ENDIF
       END DO
 C     
- 1101 FORMAT(32000(E16.8))
+ 1101 FORMAT(32000(1X,ES24.16E3))
 C     
       RETURN
 C---------------------------------------------------------------------------
@@ -4302,7 +4329,7 @@ C
  !270  FORMAT(A270)
  !1010 FORMAT(' File ',A60,/,' WAS NOT FOUND!  Try again',/)
  !1011 FORMAT(' File ',A60,/,' WAS FOUND!  Opening & Processing file',/)
- 1100 FORMAT(I8,E13.5)
+ 1100 FORMAT(I8,1X,ES24.16E3)
  1101 FORMAT(' #')
 c----------------------------------------------------------------------------
       END SUBROUTINE PREP141
@@ -4476,7 +4503,7 @@ C
       call memory_dealloc(nbytes)
       call memory_status()
   40  FORMAT(A40)
-  80  FORMAT(1X,I6,1X,32000(F11.7,2X))
+  80  FORMAT(1X,I6,1X,32000(ES24.16E3,2X))
 C
       RETURN
       END
@@ -4562,7 +4589,7 @@ C
       call memory_dealloc(nbytes)
       call memory_status()
   40  FORMAT(A40)
-  80  FORMAT(1X,I6,1X,32000(F11.7,2X))
+  80  FORMAT(1X,I6,1X,32000(ES24.16E3,2X))
 C
       RETURN
       END
@@ -4655,7 +4682,7 @@ C
       call memory_dealloc(nbytes)
       call memory_status()
   40  FORMAT(A40)
-  80  FORMAT(1X,I8,1X,32(F12.6,2X))
+  80  FORMAT(1X,I8,1X,32(ES24.16E3,2X))
 C
       RETURN
       END
@@ -4794,7 +4821,7 @@ C
       ENDIF
       call memory_status()
       return
- 80   FORMAT(1X,32000(F11.7,2X))
+ 80   FORMAT(1X,32000(ES24.16E3,2X))
 c----------------------------------------------------------------------------
       END SUBROUTINE PREP39
 c----------------------------------------------------------------------------
@@ -7370,6 +7397,7 @@ C---------------------------------------------------------------------------
       CHARACTER(len=4) skipstring ! indicates user wants to skip this file
       INTEGER:: unitwidth
       CHARACTER (len=20):: unitnumberstr
+      CHARACTER (len=256):: ErrMsg ! system error text from a failed OPEN
 
       Found = .false.
       Success = .false.
@@ -7409,11 +7437,17 @@ C
 C     If it does exist, open it
       IF ( FOUND ) THEN
          WRITE(*,1011) FileName !found
-         OPEN(UNIT=UnitNumber, FILE=FileName, IOSTAT=ErrorIO)
+         ErrMsg = ' '
+         OPEN(UNIT=UnitNumber, FILE=FileName, IOSTAT=ErrorIO,
+     &        IOMSG=ErrMsg)
          Success = .true.
-         IF ( ErrorIO .GT. 0 ) THEN
+         IF ( ErrorIO .NE. 0 ) THEN
             WRITE(*,*) "ERROR: Full domain file exists but"
             WRITE(*,*) "cannot be opened."
+            WRITE(*,'(A,A)')  "        file   = ", trim(FileName)
+            WRITE(*,'(A,I0)') "        unit   = ", UnitNumber
+            WRITE(*,'(A,I0)') "        iostat = ", ErrorIO
+            WRITE(*,'(A,A)')  "        iomsg  = ", trim(ErrMsg)
             Success = .false.
          ENDIF
       ELSE
@@ -7434,10 +7468,16 @@ C     Open each of the subdomain files
          sdu(iproc) = 505 + (iproc-1)  !tcm v51.31 changed 105 to 505 to avoid conflicts with fort.141 file
          sdFileName = 'PE0000/'//FileName
          WRITE(sdFileName(3:6), '(I4.4)') iproc-1
-         OPEN (UNIT=SDU(iproc), FILE=trim(sdFileName), IOSTAT=ErrorIO)
+         ErrMsg = ' '
+         OPEN (UNIT=SDU(iproc), FILE=trim(sdFileName), IOSTAT=ErrorIO,
+     &         IOMSG=ErrMsg)
          Success = .true.
-         IF ( ErrorIO .GT. 0 ) THEN
+         IF ( ErrorIO .NE. 0 ) THEN
             WRITE(*,*) "ERROR: Subdomain file cannot be opened."
+            WRITE(*,'(A,A)')  "        file   = ", trim(sdFileName)
+            WRITE(*,'(A,I0)') "        unit   = ", SDU(iproc)
+            WRITE(*,'(A,I0)') "        iostat = ", ErrorIO
+            WRITE(*,'(A,A)')  "        iomsg  = ", trim(ErrMsg)
             Success = .false.
             RETURN ! failed to open at least one subdomain file
          ENDIF
@@ -7633,8 +7673,8 @@ C---------------------------------------------------------------------------C
 CC    Addition by CF   8/2007
       SUBROUTINE PREP80()
       USE PRE_GLOBAL
-      USE SIZES, ONLY : MNHARF
-      USE HARM, ONLY : NHASE, NHASV, NHAGE, NHAGV
+      USE MOD_SIZES, ONLY : MNHARF
+      USE MOD_HARMONIC_ANALYSIS, ONLY : NHASE, NHASV, NHAGE, NHAGV
       IMPLICIT NONE
       INTEGER I,K
 C
@@ -7955,7 +7995,7 @@ C
       RETURN
   60  FORMAT(A60)
  170  FORMAT(A170)
- 1100 FORMAT(I8,3E13.5)
+ 1100 FORMAT(I8,3(1X,ES24.16E3))
  1101 FORMAT(' #')
 c----------------------------------------------------------------------------
       END SUBROUTINE prepUnSWAN
@@ -7973,9 +8013,9 @@ C
 C---------------------------------------------------------------------------
       SUBROUTINE prepNetCDF()
 #ifdef ADCNETCDF
-      use sizes, only : ASCII, XDMF, myproc
+      use mod_sizes, only : ASCII, XDMF, myproc
       USE PRESIZES, ONLY: NM, MNTIF, MNE, MNP, BCFLAG_TEMP
-      USE HARM, ONLY : IHARIND, CHARMV, NHASE, NHASV, NHAGE, NHAGV
+      USE MOD_HARMONIC_ANALYSIS, ONLY : IHARIND, CHARMV, NHASE, NHASV, NHAGE, NHAGV
       USE VERSION
       USE PRE_GLOBAL, ONLY: NSTAE, NOUTE, RUNDES, RUNID, AGRID,
      &    DTDP, TAU0, STATIM, REFTIM, RNDAY, DRAMP, A00, B00, C00,
@@ -8002,7 +8042,9 @@ C---------------------------------------------------------------------------
      &    nvsd, nltd, nvtd, alp4, C3D, X3DD, Y3DD, SL3DD, SF3DD,
      &    X3DV, Y3DV, SL3DV, SF3DV, X3DT, Y3DT, SL3DT, SF3DT, C3D,
      &    foundCorrectionControlNamelist, NCICE, !GML added NCICE 20210727
-     &    foundVEW1DChannelControlNamelist, meshHasWeir, meshHasInternalWeir,
+     &    foundVEW1DChannelControlNamelist, foundBoundaryControlNamelist,
+     &    IMPLICIT_WEIR, WEIR_TOTAL_HEAD, WEIR_PAIR_BLOCK_JACOBI,
+     &    meshHasWeir, meshHasInternalWeir,
      &    meshHasWeirWithPipes
       USE GLOBAL_3DVS, ONLY: I3DGB
       USE NODALATTRIBUTES, ONLY : outputTau0

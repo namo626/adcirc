@@ -138,9 +138,7 @@ C     global number of elevation, velocity, and meteorological stations
 C
 C     jgf49.44: These variables represent fulldomain arrays and are
 C     used in hstart.F for reading fulldomain hotstart files as well as in
-C     write_output.F/writeHotstart and
-C     writer.F/writeHotstart_through_HSwriter
-C     for writing fulldomain hotstart files.
+C     write_output.F/writeHotstart for writing fulldomain hotstart files.
       REAL(8), ALLOCATABLE, TARGET :: ETA1_g(:)
       REAL(8), ALLOCATABLE, TARGET :: ETA2_g(:)
       REAL(8), ALLOCATABLE, TARGET :: EtaDisc_g(:)
@@ -222,8 +220,6 @@ C     globalio and writer modules
       ! writer processor; their communicator ids are stored in the
       ! following array
       type(MPI_Comm), allocatable ::  comm_writer(:)
-      ! communicators for hotstart file writing !st3
-      type(MPI_Comm), allocatable ::  comm_writeh(:), comm_hsleep(:)
 #endif
       !
       ! = 0 if this is a compute proc; > 0 if this is a writer node
@@ -256,6 +252,12 @@ c.
       ! has occurred
       REAL(8),ALLOCATABLE, TARGET ::  ETA1(:), ETA2(:), UU2(:), VV2(:), H1(:), H2(:) ! DMW202401 Added variables for tracking flow depths
       REAL(8),ALLOCATABLE, TARGET ::  peta1(:), peta2(:)
+!     Rotated-frame support: velocities re-expressed in geographic
+!     east/north for analysis-facing output when the momentum equations
+!     are solved in a rotated spherical frame; allocated in initOutput2D
+!     only when IFSPROTS = 1 and filled by
+!     updateGeographicOutputVelocity() in write_output.F
+      REAL(8),ALLOCATABLE, TARGET ::  UU2_GEO(:), VV2_GEO(:)
       REAL(8),ALLOCATABLE, TARGET ::  ETAMAX(:) ! v46.50 sb 11/11/2006
       REAL(8),ALLOCATABLE, TARGET ::  UMAX(:) ! v46.50 sb 11/11/2006
       REAL(8),ALLOCATABLE, TARGET ::  ET00(:), UU00(:), VV00(:)
@@ -271,10 +273,8 @@ c.
       REAL(8),ALLOCATABLE, TARGET ::  PrMin(:) ! v46.50 sb 11/11/2006
       REAL(8),ALLOCATABLE, TARGET ::  WVNOutMax(:) ! v46.50 sb 11/11/2006
       
-      real(8), allocatable, target :: wvnxout(:) ! output wind velocity in x-dir at each node 
-      real(8), allocatable, target :: wvnyout(:) ! output wind velocity in y-dir at each node 
-
-      real(8),allocatable :: gwce_lv(:)
+      real(8), allocatable, target :: wvnxout(:) ! output wind velocity in x-dir at each node
+      real(8), allocatable, target :: wvnyout(:) ! output wind velocity in y-dir at each node
 
 #if defined CSWAN
       !...Local SWAN Arrays
@@ -311,6 +311,8 @@ Cobell 20120510: Added logicals for turning on/off swan output files
       LOGICAL                      :: SWAN_OutputTM02 = .FALSE.
       LOGICAL                      :: SWAN_OutputTMM10 = .FALSE.
       LOGICAL                      :: SWAN_OutputAgg(7)
+Casey 251212: Adding time control.
+      CHARACTER(LEN=15)            :: RunStartDateTime
 
 Cobell - Added for Time Varying Weirs, Set to default values
       LOGICAL                      :: USE_TVW = .FALSE.     !..From namelist, used time varying weirs
@@ -397,13 +399,8 @@ C- DMW
       REAL(8),ALLOCATABLE ::   TIP1(:),TIP2(:)
       REAL(8),ALLOCATABLE ::   L_N(:,:)    ! WJP The array for TIP multiplier
       REAL(8),ALLOCATABLE ::   SALTAMP(:,:),SALTPHA(:,:)
-      REAL(8),ALLOCATABLE ::   OBCCOEF(:,:),COEF(:,:)
-      REAL(8),ALLOCATABLE,TARGET ::   COEFD(:) !jgf48.4619 from Seizo (Lumped GWCE)
-      REAL(8),ALLOCATABLE,TARGET ::   COEFDTempMem(:) !Added for VEW1D  08-11-2022 SB
-      REAL(8),POINTER ::   COEFDTemp(:) !Added for VEW1D  08-11-2022 SB
       INTEGER :: NBFR, NCOR
 C    kmd48.33bc - added variables for the levels of no motion and top temperature boundary condition
-      REAL(8),ALLOCATABLE ::   LNM_BC1(:), LNM_BC2(:), LNM_BC(:) ! level of no motion
       REAL(8),ALLOCATABLE ::   q_heat1(:), q_heat2(:), HFLUX(:)  ! top temperature
       REAL(8),ALLOCATABLE, TARGET :: Sponge(:)  ! sponge information for boundary conditions
 
@@ -428,9 +425,6 @@ C.....for scalar transport
       
 !     The vertically-integrated momentum dispersion terms     
       REAL(8),ALLOCATABLE ::   VIDISPDXOH(:), VIDISPDYOH(:)
-
-C.....for VEW1D sb
-      INTEGER,ALLOCATABLE  :: flgNodesMultipliedByTotalArea(:)
 
       integer :: rainflag = 0
 
@@ -550,6 +544,7 @@ C     size has changed after a hotstart.
 
 Corbitt 120322: Create Elemental Versions of IFNLCAT and IFNLCT
       INTEGER  IFNLCAT, IFNLCT, IFNLFA, IFNLCTE, IFNLCATE
+      INTEGER :: IFNLTG = 0 ! Taylor-Galerkin advection correction (NOLICA=2)
       INTEGER :: IFNL_HDP = 0 ! use H (1) or D (0) in LHS surface gradient term
       INTEGER  IFWIND
       integer :: IFSFM = 0 ! corrected spherical coordinates (1) or not (0)
@@ -594,11 +589,11 @@ C     kmd48.33bc - added variables for 3D boundary conditions
       INTEGER  RES_BC_FLAG  ! boundary condition flag for salinity and temperature
       INTEGER  BCFLAG_LNM   ! boundary condition flag for levels of no motion
       INTEGER  BCFLAG_TEMP  ! boundary condition flag for heat flux (top temperature)
-      REAL(8) RBCTIMEINC, RBCTIME1, RBCTIME2  ! time information for level of no motion
+      REAL(8) RBCTIMEINC  ! time information for level of no motion
       REAL(8) SBCTIMEINC, SBCTIME1, SBCTIME2  ! time information for salinity
       REAL(8) TBCTIMEINC, TBCTIME1, TBCTIME2  ! time information for temperature
       REAL(8) TTBCTIMEINC, TTBCTIME1, TTBCTIME2  ! time information for heat flux (top temperature)
-      REAL(8) BCSTATIM, RBCRATIO
+      REAL(8) BCSTATIM
       REAL(8) SBCSTATIM, SBCRATIO
       REAL(8) TBCSTATIM, TBCRATIO
       REAL(8) TTBCSTATIM, TTBCRATIO
@@ -801,6 +796,11 @@ C....  Set these controls to off by default. (Large value on slim effectively as
       
       logical :: directvelWD = .false.,  useHF = .false.
 C.... DMW
+C     &wetDryControl gwceHistoryPrevWet: assemble the GWCE's time-history
+C     (previous increment) term over the elements wet in the previous
+C     solve instead of the current ones, so that elements that wet or dry
+C     between two solves neither create nor remove water (default on)
+      logical :: gwceHistoryPrevWet = .true.
 
 C     v49.48.01 tcm 20110126 Variables related to kdtree searches
       INTEGER :: SRCHDP=100
@@ -855,14 +855,12 @@ C...
 C...Allocate space for Arrays dimensioned by MNE and MNP
 C...
       SUBROUTINE ALLOC_MAIN1a()
-      USE SIZES, ONLY : MNP, MNE
+      USE MOD_SIZES, ONLY : MNP, MNE
       IMPLICIT NONE
 C  
       !jgfdebug TODO: rationalize initialization of these variables
       ALLOCATE ( ETAS(MNP))
       etas = -99999.d0
-      allocate ( gwce_lv(mnp))
-      gwce_lv = -99999.d0
       allocate ( mom_lv_x(mnp))
       mom_lv_x = -99999.d0
       allocate ( mom_lv_y(mnp))
@@ -940,10 +938,6 @@ C    loadEleSlopeLim.eqv..true
       ALLOCATE (ESLCOUNT(MNP))
       ESLCOUNT = 0.d0
 
-C     Allocate an array for VEW1D
-      ALLOCATE (flgNodesMultipliedByTotalArea(MNP))
-      flgNodesMultipliedByTotalArea = 0
-      
 #ifdef CMPI
       ALLOCATE ( IDUMY(1), DUMY1(1), DUMY2(1) )
 #endif
@@ -966,16 +960,10 @@ C...
 C...Allocate space for Arrays dimensioned by MNOPE and MNETA
 C...
       SUBROUTINE ALLOC_MAIN2()
-      USE SIZES, ONLY : MNETA
+      USE MOD_SIZES, ONLY : MNETA
       IMPLICIT NONE
 C
       ALLOCATE ( ESBIN1(MNETA),ESBIN2(MNETA))
-
-C    kmd48.33bc - arrays for boundary conditions
-      IF (CBAROCLINIC) THEN
-         ALLOCATE ( LNM_BC1(MNETA), LNM_BC2(MNETA) )
-         ALLOCATE ( LNM_BC(MNETA) )
-      END IF
 C
       RETURN
       END SUBROUTINE ALLOC_MAIN2
@@ -986,7 +974,7 @@ C...Allocate space for nonperiodic zero and nonzero normal flow
 C...boundary arrays including barriers
 C...
       SUBROUTINE ALLOC_MAIN3()
-      USE SIZES, ONLY : MNVEL
+      USE MOD_SIZES, ONLY : MNVEL
       IMPLICIT NONE
 C
       ALLOCATE ( QN0(MNVEL),QN1(MNVEL),QN2(MNVEL))
@@ -1008,7 +996,7 @@ C...
 C...Allocate space for tidal potential terms
 C...
       SUBROUTINE ALLOC_MAIN4a()
-      USE SIZES, ONLY : MNTIF, MNP
+      USE MOD_SIZES, ONLY : MNTIF, MNP
       IMPLICIT NONE
 C
       ALLOCATE ( TPK(MNTIF),AMIGT(MNTIF),FFT(MNTIF) )
@@ -1027,7 +1015,7 @@ C...
 C...Allocate space for Earth load/self-attraction tide
 C...
       SUBROUTINE ALLOC_MAIN4b()
-      USE SIZES, ONLY : MNTIF, MNP
+      USE MOD_SIZES, ONLY : MNTIF, MNP
       IMPLICIT NONE
 C
       ALLOCATE ( SALTAMP(MNTIF,MNP),SALTPHA(MNTIF,MNP) )
@@ -1040,7 +1028,7 @@ C...
 C...Allocate space for Arrays dimensioned by MNBFR
 C...
       SUBROUTINE ALLOC_MAIN5()
-      USE SIZES, ONLY : MNBFR, MNETA
+      USE MOD_SIZES, ONLY : MNBFR, MNETA
       IMPLICIT NONE
 C
       ALLOCATE ( AMIG(MNBFR),PER(MNBFR))
@@ -1056,7 +1044,7 @@ C...
 C...Allocate space for periodic normal flow boundary conditions
 C...
       SUBROUTINE ALLOC_MAIN6()
-      USE SIZES, ONLY : MNFFR, MNVEL
+      USE MOD_SIZES, ONLY : MNFFR, MNVEL
       IMPLICIT NONE
 C
       ALLOCATE ( QNAM(MNFFR,MNVEL),QNPH(MNFFR,MNVEL))
@@ -1072,7 +1060,7 @@ C...
 C...Allocate space for arrays used for station elevation output
 C...
       SUBROUTINE ALLOC_MAIN7()
-      USE SIZES, ONLY : MNSTAE
+      USE MOD_SIZES, ONLY : MNSTAE
       IMPLICIT NONE
 C
       ALLOCATE ( NNE(MNSTAE),ET00(MNSTAE))
@@ -1090,7 +1078,7 @@ C...
 C...Allocate space for arrays used for station velocity output
 C...
       SUBROUTINE ALLOC_MAIN8()
-      USE SIZES, ONLY : MNSTAV
+      USE MOD_SIZES, ONLY : MNSTAV
       IMPLICIT NONE
 C
       ALLOCATE ( XEV(MNSTAV),YEV(MNSTAV),SLEV(MNSTAV),SFEV(MNSTAV))
@@ -1106,7 +1094,7 @@ C...
 C...Allocate space for arrays used for station concentration output
 C...
       SUBROUTINE ALLOC_MAIN9()
-      USE SIZES, ONLY : MNSTAC
+      USE MOD_SIZES, ONLY : MNSTAC
       IMPLICIT NONE
 C
       ALLOCATE ( XEC(MNSTAC),YEC(MNSTAC),SLEC(MNSTAC),SFEC(MNSTAC))
@@ -1122,7 +1110,7 @@ C...
 C...Allocate space for arrays used for station meteorological output
 C...
       SUBROUTINE ALLOC_MAIN10()
-      USE SIZES, ONLY : MNSTAM
+      USE MOD_SIZES, ONLY : MNSTAM
       IMPLICIT NONE
 C
       ALLOCATE ( XEM(MNSTAM),YEM(MNSTAM),SLEM(MNSTAM),SFEM(MNSTAM))
@@ -1138,41 +1126,10 @@ C
 
 
 C...
-C...Allocate space for arrays needed by GWCE matrix and iterative solver
-C...
-
-      SUBROUTINE ALLOC_MAIN11_LUMPED()
-      USE SIZES, ONLY : MNP
-      IMPLICIT NONE
-C     jgf48.4619: Array used in lumped GWCE (from Seizo)
-      ALLOCATE( COEFD(MNP), COEFDTempMem(MNP) )  ! COEFDTemp is added for VEW1D  SB 08-11-2022
-      coefd = -99999.d0
-      coefdtempmem = -99999.d0
-      RETURN
-      END SUBROUTINE ALLOC_MAIN11_LUMPED
-
-
-
-
-      SUBROUTINE ALLOC_MAIN11()
-      USE SIZES, ONLY : MNETA,MNEI,MNP
-      IMPLICIT NONE
-
-C  Arrays used by JCG iterative solver
-
-      ALLOCATE( OBCCOEF(MNETA,MNEI-1),COEF(MNP,MNEI))
-      obccoef = -99999.d0
-      coef = -99999.d0
-C
-      RETURN
-      END SUBROUTINE ALLOC_MAIN11
-
-
-C...
 C...Allocate space for wind forcing
 C...
       SUBROUTINE ALLOC_MAIN12()
-      USE SIZES, ONLY : MNP
+      USE MOD_SIZES, ONLY : MNP
       IMPLICIT NONE
 C
       ALLOCATE ( WSX1(MNP),WSY1(MNP),PR1(MNP) )
@@ -1251,7 +1208,7 @@ C...
 C...Allocate space for TIME VARYING BATHYMETRY
 C...
       SUBROUTINE ALLOC_MAIN13()
-      USE SIZES, ONLY : MNP
+      USE MOD_SIZES, ONLY : MNP
       IMPLICIT NONE
       
       ALLOCATE ( DP1(MNP), DP2(MNP) )
@@ -1492,31 +1449,6 @@ C     character of a string.
       !=================================================================
       END FUNCTION front_trim
       !=================================================================
-
-!-----------------------------------------------------------------------
-!     @brief Internal norm2 function
-!     If the compiler supports Fortran 2008 then the intrinsic is used. 
-!     Otherwise, the implementation is provided here. Use the compiler 
-!     flag -DNOF2008 to enable the internal implementation. norm2
-!     calculates the Euclidean vector norm (L2 norm) of an array
-!     @param[in] x array to calculate the L2 norm of 
-!     @result euclidean vector norm of x
-!-----------------------------------------------------------------------
-      pure function adcirc_norm2(x)
-!-----------------------------------------------------------------------
-        implicit none
-        real(8), intent(in) :: x(:)
-        real(8)             :: adcirc_norm2
-#ifdef NOF2008
-        intrinsic            :: dot_product, sqrt
-        adcirc_norm2 = sqrt(dot_product(x,x))
-#else 
-        intrinsic            :: norm2
-        adcirc_norm2 = norm2(x)
-#endif
-!-----------------------------------------------------------------------
-      end function adcirc_norm2
-!-----------------------------------------------------------------------
 
 !     ------------------------------------------------------------------
 !     ------------------------------------------------------------------

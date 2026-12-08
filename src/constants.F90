@@ -20,7 +20,7 @@
 !-----------------------------------------------------------------------
 !  MODULE ADC_CONSTANTS
 !-----------------------------------------------------------------------
-!> @author Zachary Cobell, The Water Institute, zcobell@thewaterinstitute.org
+!> @author Zachary Cobell, ICEYE, zach.cobell@iceye.com
 !>
 !> @copyright Dr. R.A. Luettich and Dr. J.J. Westerink
 !>
@@ -37,6 +37,12 @@ module ADC_CONSTANTS
    implicit none
 
    public
+
+   !---Exit codes---!
+   ! Defined here rather than in mod_terminate so that MESSENGER, which
+   ! mod_terminate depends on, can use them too
+   integer, parameter :: ADCIRC_EXIT_SUCCESS = 0 !< successful exit code
+   integer, parameter :: ADCIRC_EXIT_FAILURE = 1 !< failure exit code
 
    !---Physical Constants---!
 

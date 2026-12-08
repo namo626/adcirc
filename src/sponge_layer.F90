@@ -47,7 +47,7 @@ module SPONGELAYER
 
    private
 
-   !c For AbsLayerType == 1
+   ! For AbsLayerType == 1
    real(8), allocatable :: pert_eta_abslayer(:), pert_vel_abslayer(:)
 
    real(8), allocatable :: eta2_abslayer(:), eta1_abslayer(:), &
@@ -76,16 +76,20 @@ module SPONGELAYER
    real(8), allocatable :: MCOEFSPGD(:) !c lumped mass matrix
 
    integer, parameter :: sponge_dis_mthd = 1 !c 1 -- solve GWCE c!
-   !c 0 -- Operator Spliling
+   ! 0 -- Operator Spliling
    logical, parameter :: adjsigval = .false.
    logical :: NO_MET_IN_SPONGE = .false.
    logical :: NO_BPG_IN_SPONGE = .false.
 
+   !> @brief Flag for first-time sigma adjustment (set to false after adjustment)
+   logical :: sponge_sigma_adjusted = .false.
+   !> @brief Flag for sponge layer initialization (set to true after first entry)
+   logical :: sponge_initialized = .false.
+
    public :: ALLOC_MAINSPG, ALLOC_MAINSPG_LUMPED, &
-             SPONGE_OPSPLIT0, Adjust_Sponge_Sigma, &
+             updateAbsorbingLayerBoundary, applyAbsorbingSpongeLayer, &
              FLAGSPONGEELEM, ComputeSpongeMsElmMat, &
-             SpongeLayerRelatedPrep, GETABSLAYEREXT, &
-             SPONGE_SHIFT_SOLN, LAYERSOLTEST1, &
+             SpongeLayerRelatedPrep, LAYERSOLTEST1, &
              NO_MET_IN_SPONGE, NO_BPG_IN_SPONGE, &
              NumNodesAbsLayer, sponge_dis_mthd, &
              uu1_AbsLayer, vv1_AbsLayer, uu2_AbsLayer, &
@@ -101,7 +105,7 @@ contains
    ! - precomputed mass matrix and lumped-mass matrix
    !
    subroutine ALLOC_MAINSPG_LUMPED()
-      use SIZES, only: MNP
+      use MOD_SIZES, only: MNP
       implicit none
 
       allocate (MCOEFSPGD(MNP))
@@ -110,7 +114,7 @@ contains
    end subroutine ALLOC_MAINSPG_LUMPED
 
    subroutine ALLOC_MAINSPG()
-      use SIZES, only: MNP, MNEI
+      use MOD_SIZES, only: MNP, MNEI
       implicit none
 
       allocate (MCOEFSPG(MNP, MNEI))
@@ -245,7 +249,7 @@ contains
 
       integer, intent(in) :: pc
 
-      !c local variables c!
+      ! local variables
       integer :: II, IE, idx(3)
       real(8) :: sigmaval(3)
 
@@ -286,7 +290,7 @@ contains
    end subroutine ComputeSpongeMsElmMat
 
    subroutine SpongeLayerRelatedPrep()
-      use SIZES, only: MNP
+      use MOD_SIZES, only: MNP
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
       implicit none
 
@@ -302,9 +306,9 @@ contains
       if (NumNodesAbsLayer(1) > 0) then
 
          !IF (  GWCE_spg_alt ) THEN
-         !   !c GWCE_spg_alt == .TRUE.
-         !   !c   Use a more accurate integration for the
-         !   !c   sponge_layer term
+         ! GWCE_spg_alt == .TRUE.
+         !   Use a more accurate integration for the
+         !   sponge_layer term
          !   CGWCE_New = .FALSE.
          !   CGWCE_New_SPG_ALT_SOL = .TRUE.
          !END IF
@@ -404,7 +408,7 @@ contains
    !  have the same format as fort.53 and fort.54, respectively.
    !
    subroutine READFORT53001()
-      use SIZES, only: INPUTDIR
+      use MOD_SIZES, only: INPUTDIR
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
       implicit none
 
@@ -488,7 +492,7 @@ contains
    end subroutine READFORT53001
 
    subroutine READFORT54001()
-      use SIZES, only: INPUTDIR
+      use MOD_SIZES, only: INPUTDIR
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
       implicit none
 
@@ -590,7 +594,7 @@ contains
    end subroutine READFORT54001
 
    subroutine READFORT2001(FIRST_CALL)
-      use SIZES, only: INPUTDIR
+      use MOD_SIZES, only: INPUTDIR
       implicit none
 
       integer :: FUNIT, IOS
@@ -615,7 +619,7 @@ contains
          ArbEta0 = 0.d0
          ArbUU0 = 0.d0
          ArbVV0 = 0.d0
-         !          ! reading in new value
+         ! reading in new value
          do KK = 1, NPTMP
             read (FUNIT, *) ArbEta0(KK), ArbUU0(KK), ArbVV0(KK)
          end do
@@ -822,9 +826,9 @@ contains
    !$$$      END SUBROUTINE LAYERSOLTEST1
    !$$$
 
-   !     !
-   !     ! Propagting a Gaussin
-   !     !
+   !
+   ! Propagting a Gaussin
+   !
    subroutine LAYERSOLTEST1(TimeLoc, RampVal)
       implicit none
 
@@ -848,7 +852,7 @@ contains
       CVEL = sqrt(G*bb)
       CVV = sqrt(G/bb)
 
-      !c
+      !
       PI = acos(-1.d0)
 
       LS = XC - CVEL*TimeLoc
@@ -876,5 +880,78 @@ contains
       vv2_AbsLayer = 0.d0
 
    end subroutine LAYERSOLTEST1
+
+   !-----------------------------------------------------------------------
+   !> @brief Update absorbing sponge layer boundary values for the timestep
+   !>
+   !> On first entry, applies the one-time sponge sigma adjustment and steps
+   !> back in time to initialize the previous time level states needed for
+   !> the time integration scheme. On later entries, computes the external
+   !> boundary values for the current time. Does nothing unless the
+   !> absorbing layer nodal attribute is loaded.
+   !>
+   !> @param[in] TimeLoc Current simulation time (seconds)
+   !> @param[in] TimeH   Harmonic analysis reference time (seconds)
+   !-----------------------------------------------------------------------
+   subroutine updateAbsorbingLayerBoundary(TimeLoc, TimeH)
+      use global, only: NRamp, RampElev, DRampElev, DTDP
+      use NodalAttributes, only: GeoidOffset
+      implicit none
+
+      real(8), intent(in) :: TimeLoc, TimeH
+      real(8) :: RampTMP
+      integer :: istep
+
+      if (.not. LoadAbsLayerSigma) return
+
+      if (.not. sponge_sigma_adjusted) then
+         call Adjust_Sponge_Sigma(abs(DTDP))
+         sponge_sigma_adjusted = .true.
+      end if
+
+      if (sponge_initialized) then
+         ! Normal timestep: get external boundary values
+         call GETABSLAYEREXT(TimeLoc, TimeH, RampElev, GeoidOffset)
+      else
+         ! First entry: step back in time to initialize previous states
+         RampTMP = RampElev
+         do istep = 2, 1, -1
+            if (NRamp > 0) then
+               RampTMP = tanh((2.d0*(TimeLoc - dble(istep)*DTDP)/86400.d0) &
+                              /DRampElev)
+            end if
+            RampTMP = max(0.d0, RampTMP)
+
+            ! Get external values at previous time
+            call GETABSLAYEREXT(TimeLoc - dble(istep)*DTDP, &
+                                TimeH - dble(istep)*DTDP, RampTMP, GeoidOffset)
+            call SPONGE_SHIFT_SOLN()
+         end do
+         ! Get current external values
+         call GETABSLAYEREXT(TimeLoc, TimeH, RampElev, GeoidOffset)
+         sponge_initialized = .true.
+      end if
+
+   end subroutine updateAbsorbingLayerBoundary
+   !-----------------------------------------------------------------------
+
+   !-----------------------------------------------------------------------
+   !> @brief Apply absorbing sponge layer operations
+   !>
+   !> Applies absorbing sponge layer boundary treatment after the momentum
+   !> solve. Uses operator splitting for the sponge relaxation terms and
+   !> shifts the sponge solution arrays for the next timestep.
+   !-----------------------------------------------------------------------
+   subroutine applyAbsorbingSpongeLayer()
+      use global, only: C2DDI, DTDP
+      implicit none
+
+      if (C2DDI .and. LoadAbsLayerSigma .and. sponge_dis_mthd == 0) &
+         call SPONGE_OPSPLIT0(DTDP/2)
+
+      if (LoadAbsLayerSigma) call SPONGE_SHIFT_SOLN()
+
+   end subroutine applyAbsorbingSpongeLayer
+   !-----------------------------------------------------------------------
 
 end module SPONGELAYER

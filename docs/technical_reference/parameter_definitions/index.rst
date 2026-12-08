@@ -414,6 +414,16 @@ NOLICA
 
    = 1 advective terms ARE included in the computations
 
+   = 2 advective terms ARE included in the computations, with a Taylor-Galerkin streamline correction in the momentum equations
+
+   The momentum equations step the advective terms forward from the previous time level. That step adds a negative diffusion along the streamlines, :math:`-\frac{\Delta t}{2}(\bar{\mathbf{u}}\cdot\nabla)^{2}\mathbf{u}` per unit time, which grows with :math:`|\bar{\mathbf{u}}|^{2}\Delta t`. In fast flow, such as a jet through a narrow pass, it inflates the speed and can destabilize the run at time steps the rest of the model allows. NOLICA = 2 adds the second-order Taylor-Galerkin (Lax-Wendroff) term :math:`+\frac{\Delta t^{2}}{2}(\bar{\mathbf{u}}\cdot\nabla)^{2}\mathbf{u}` to each step in its weak form, built from the element-mean velocity :math:`\bar{\mathbf{u}}` and the element gradients the advective terms already use.
+
+   The correction only removes energy, and it vanishes where the velocity is uniform or its gradient is perpendicular to the flow. The advection_state nodal attribute switches it off wherever it switches off the advective terms.
+
+   The element streamline Courant number :math:`C_e = \frac{\Delta t}{2}\sum_{i=1}^{3}|\bar{\mathbf{u}}\cdot\nabla\phi_i|`, where :math:`\phi_i` are the element's linear basis functions, sets the stability limit. On a synthetic pass 300 m wide carrying 3.3 m/s, NOLICA = 2 kept the mean speed in the pass within 0.3% of the converged solution up to :math:`C_e = 1.46` and diverged at 1.76. With NOLICA = 1, the peak speed was 17% high at :math:`C_e = 0.15` and four times too high at 0.59, and the run diverged at 1.17.
+
+   NOLICA = 2 requires a 2DDI run with the non-conservative momentum equations (fourth IM digit 1) and a positive DTDP, which excludes the predictor-corrector. Other configurations stop at input. The advective terms in the GWCE are unchanged; set NOLICAT = 1.
+
    The NOLICA and NOLICAT parameters by themselves will activate or deactivate the advective terms over the full domain; however, these terms can also be activated or deactivated on an element-by-element basis. Please see the definition of the advection_state nodal attribute in the documentation for the Nodal Attributes File (fort.13) for details.
 
 .. _NOLICAT:
@@ -2936,7 +2946,7 @@ subdomainOn
 .. _wetDryControl:
 
 wetDryControl
-   Fortran namelist that can be used to turn on output of (1) the nodal wet/dry state to the nodecode.63 file and/or (2) the elemental wet/dry state to the noff.100 file. It can also be used to deactivate the use of elemental wet/dry state in the continuity and momentum equations by forcing all elements of the NOFF array to be 1.
+   Fortran namelist that can be used to turn on output of (1) the nodal wet/dry state to the nodecode.63 file and/or (2) the elemental wet/dry state to the noff.100 file. It can also be used to deactivate the use of elemental wet/dry state in the continuity and momentum equations by forcing all elements of the NOFF array to be 1. With :ref:`gwceHistoryPrevWet <gwceHistoryPrevWet>` it sets which elements the GWCE's time-history term uses. In parallel runs, adcprep writes the namelist to each subdomain fort.15 file.
 
 .. _inundationOutputControl:
 
@@ -2962,6 +2972,11 @@ outputNOFF
 
 noffActive
    NOFF is the name of elemental array in ADCIRC that holds the elemental wet/dry state. The noffActive logical variable can be used to completely disable the elemental wet dry state by setting NOFF to 1 (wet), always and everywhere, when set to '.false.'. The default value is '.true.'.
+
+.. _gwceHistoryPrevWet:
+
+gwceHistoryPrevWet
+   Optional logical value (:ref:`wetDryControl <wetDryControl>`), default .true.: the GWCE's time-history term (the previous time step's elevation change with the mass matrix) is assembled over the elements that were wet in the previous GWCE solve instead of those wet now, for both the consistent and the lumped GWCE (not the predictor-corrector form). The previous change was made over the elements wet then; with the current ones, an element that wets or dries between the two solves adds or removes water, mostly at advancing and receding wetting fronts. Elements whose wet state did not change between the two solves give the same result as with .false. The first time step after a cold or hot start uses the current wet state. Set .false. for the previous behaviour, with the history term over the elements wet now.
 
 .. _inundationOutput:
 
@@ -3002,6 +3017,26 @@ toutf_TVW
 
 nspool_TVW
    Time step increment at which output will be written to the fort.77 file when the ADCIRC model time is between touts_TVW and toutf_TVW (in days since cold start).
+
+.. _boundaryControl:
+
+boundaryControl
+   Fortran namelist for flux boundary options: :ref:`IMPLICIT_WEIR <IMPLICIT_WEIR>`, :ref:`WEIR_TOTAL_HEAD <WEIR_TOTAL_HEAD>` and :ref:`WEIR_PAIR_BLOCK_JACOBI <WEIR_PAIR_BLOCK_JACOBI>`. All entries are optional. In parallel runs, adcprep writes the namelist to each subdomain fort.15 file.
+
+.. _IMPLICIT_WEIR:
+
+IMPLICIT_WEIR
+   Optional logical value (:ref:`boundaryControl <boundaryControl>`), default .true.: solve the flux of each internal barrier node pair (IBTYPE 4 and 24) with both water levels at the new time level, instead of taking it from the levels of the previous time step. The flux and the levels it moves are then at the same time level, which removes the oscillation of the weir flux at large time steps and small head differences. With the lumped GWCE each pair solves for its flux after the GWCE division; with the consistent GWCE the pair's linearized flux goes into the GWCE matrix. Drowned flow is the lesser of the free and submerged formulas, there is no minimum head or equal-level tolerance, and water crosses only between wet nodes: a source that can wet one of the dry node's elements marks it wet, and the pair passes water from the next step. Barriers with cross-barrier pipes (IBTYPE 5 and 25) keep the previous-step flux. Set .false. for the previous-step flux on all internal barriers. It is turned off with the predictor-corrector GWCE, which it does not support.
+
+.. _WEIR_TOTAL_HEAD:
+
+WEIR_TOTAL_HEAD
+   Optional logical value (:ref:`boundaryControl <boundaryControl>`), default .false.: the spilling side of an internal barrier node pair (IBTYPE 4 and 24, and the weirs of IBTYPE 5 and 25) reads its total head, its level above the crest plus the velocity head of the node's velocity toward the weir (the component along the barrier's outward normal, from the momentum equations at the previous time step). The lower side keeps its level, since the velocity that leaves over the crest is lost behind it. The velocity head is fixed during a time step, so the flux still never falls as the spilling side's level rises, and any crest height, including a crest at the bed, is allowed. This holds for both the new time level scheme (:ref:`IMPLICIT_WEIR <IMPLICIT_WEIR>` = .true.) and the previous time step scheme; in the latter the levels still decide the flow direction and whether flow passes. With .false. the spilling side reads its level alone.
+
+.. _WEIR_PAIR_BLOCK_JACOBI:
+
+WEIR_PAIR_BLOCK_JACOBI
+   Optional logical value (:ref:`boundaryControl <boundaryControl>`), default .true.: solver option of the consistent GWCE (ILump = 0) for the internal barrier pairs (IBTYPE 4 and 24) at the new time level (:ref:`IMPLICIT_WEIR <IMPLICIT_WEIR>` = .true.). ITPACK's JCG preconditions the nodes joined by flowing pairs with the block of those pairs instead of the diagonal alone. The equations and the solution are the same to the convergence tolerance; pairs whose levels are nearly equal, which need many JCG iterations with the diagonal alone, then need few. ITMAX and CONVCR apply as before. Set .false. for the diagonal alone. It has no effect without pairs in the mesh or with the lumped GWCE.
 
 .. _TVW:
 

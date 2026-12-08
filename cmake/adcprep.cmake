@@ -18,7 +18,7 @@ if(NOT BUILD_ADCPREP)
 endif()
 
 set(ADCPREP_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/sizes.F
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/sizes.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/constants.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/terminate.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/io.F90
@@ -32,11 +32,10 @@ set(ADCPREP_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/global_3dvs.F
     ${CMAKE_CURRENT_SOURCE_DIR}/wind/vortex.F
     ${CMAKE_CURRENT_SOURCE_DIR}/src/owiwind.F
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/rs2.F
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/rs2.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/owi_ice.F
     ${CMAKE_CURRENT_SOURCE_DIR}/src/wind.F
     ${CMAKE_CURRENT_SOURCE_DIR}/src/nws08.F90
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/normal_flow_boundary.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/prep/presizes.F
     ${CMAKE_CURRENT_SOURCE_DIR}/prep/pre_global.F
     ${CMAKE_CURRENT_SOURCE_DIR}/prep/metis.F
@@ -46,18 +45,20 @@ set(ADCPREP_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/prep/prep_weir.F
     ${CMAKE_CURRENT_SOURCE_DIR}/src/itpackv.F
     ${CMAKE_CURRENT_SOURCE_DIR}/src/nodalattr.F
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/harm.F
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/harmonic_analysis.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/prep/read_global.F
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/subdomain.F
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/subdomain.F90
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/weir_pairs.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gwce.F
     ${CMAKE_CURRENT_SOURCE_DIR}/src/dg.F90
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/wetdry.F
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/momentum.F
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/wetdry.F90
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/momentum2d.F
     ${CMAKE_CURRENT_SOURCE_DIR}/prep/prep.F
     ${CMAKE_CURRENT_SOURCE_DIR}/prep/interp.F
     ${CMAKE_CURRENT_SOURCE_DIR}/src/sponge_layer.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/quadrature.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/couple2baroclinic3D.F
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/baroclinic.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/internaltide.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/subgridLookup.F
     ${CMAKE_CURRENT_SOURCE_DIR}/src/dg_precipitation.F90)
@@ -68,6 +69,10 @@ if(NETCDF_WORKING)
       ${CMAKE_CURRENT_SOURCE_DIR}/src/owiwind_netcdf.F
       ${CMAKE_CURRENT_SOURCE_DIR}/src/netcdfio.F90
       ${CMAKE_CURRENT_SOURCE_DIR}/src/netcdf_error.F90)
+endif()
+
+if(XDMF_WORKING)
+  set(ADCPREP_SOURCES ${ADCPREP_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/src/xdmf_api.F90)
 endif()
 
 add_executable(adcprep ${ADCPREP_SOURCES})

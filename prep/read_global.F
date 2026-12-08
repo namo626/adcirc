@@ -500,14 +500,14 @@ C     vjp  3/28/98
 C---------------------------------------------------------------------
       SUBROUTINE READ15()
       USE PRE_GLOBAL
-      USE SIZES, ONLY : MNHARF
+      USE MOD_SIZES, ONLY : MNHARF
       USE MESH, ONLY : CYLINDERMAP
       USE GLOBAL, ONLY : parse, hss, STATNAME,
      &                   STATNAMEV, STATNAMEM, STATNAMEC, deg2rad
       USE MOD_LOGGING, ONLY : allMessage, t_log_scope,
      &                   init_log_scope, logMessage, screenMessage,
      &                   ERROR, DEBUG, INFO, screenUnit
-      USE HARM, ONLY : NHAINC, ALLOC_HA, NAMEFR, HAFREQ, HAFF, HAFACE,
+      USE MOD_HARMONIC_ANALYSIS, ONLY : NHAINC, ALLOC_HA, NAMEFR, HAFREQ, HAFF, HAFACE,
      &                 THAS, THAF, FMV, NHASE, NHASV, NHAGE, NHAGV,
      &                 IHARIND, ALLOC_MAIN14, CHARMV
       USE PREP_WEIR
@@ -564,7 +564,7 @@ C...tcm v51.20.03 Local variables for external station location files
      &          noffActive, StatPartWetFix, How2FixStatPartWet,
 C.... DMW 202207 Add options for controlling slope/wind limiting and
 C.... "new" formula for computing vel in wetting/drying routine 
-     &          slim, windlim, directvelWD, useHF
+     &          slim, windlim, directvelWD, useHF, gwceHistoryPrevWet
 C.... DMW
 !JLW: adding subgrid control namelist
       integer :: ios_subgrid
@@ -586,6 +586,8 @@ C.....Control for VEW1D channels 11/06/2023 sb
       NAMELIST /VEW1DChannelControl/ activateVEW1DChannelWetPerimeter,
      &  BARMIN64_SUBM, BARMIN64_NOSUBM, BARMIN64_SLIM,
      &  BARSLIM64_ELEM, BARSLIM64_EDGE
+      NAMELIST /boundaryControl/ IMPLICIT_WEIR, WEIR_TOTAL_HEAD,
+     &  WEIR_PAIR_BLOCK_JACOBI
 
       LOG_SCOPE_TRACED("read15", READ_GLOBAL_TRACING)
 c.....tcm v51.20.03 initialize external station location specifications
@@ -603,6 +605,7 @@ Casey 121019: Added multiplication factor to be used before sending winds to cou
       FOUND_WC_NML = .FALSE.
       foundCorrectionControlNamelist = .false.
       foundVEW1DChannelControlNamelist = .false.
+      foundBoundaryControlNamelist = .false.
 #ifdef ADCNETCDF
       FOUND_OWINC_NML = .FALSE.
 #endif
@@ -791,6 +794,14 @@ c..
      &         'The VEW1DChannelControl namelist was not found.')
       endif
       rewind(15)  !Return to the top of the fort.15 file
+      read(unit=15,nml=boundaryControl,iostat=ios)
+      if ( ios.ge.0) then
+         foundBoundaryControlNamelist = .true.
+         call logMessage(INFO,'The boundaryControl namelist was found.')
+      else
+         call logMessage(INFO,'The boundaryControl namelist was not found.')
+      endif
+      rewind(15)  !Return to the top of the fort.15 file
 
 c...  tcm v52.30.01 Addtions for Smagorinski Limits
 c...  read through the fort.15 file for the namelist (Smag_Control) for
@@ -958,7 +969,7 @@ C
 C
       READ(15,80) ICAMSG
       READ(ICAMSG,*) NOLICA
-      IF ((NOLICA.LT.0).OR.(NOLICA.GT.1)) THEN
+      IF ((NOLICA.LT.0).OR.(NOLICA.GT.2)) THEN
          print *, "Value for NOLICA not allowed"
          CALL EXIT(1)
       ENDIF

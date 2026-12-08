@@ -52,9 +52,11 @@ C     HOT START PROGRAM SETUP ROUTINE
 C
 C**************************************************************************
 C
-      USE SIZES, ONLY : inputDir, globalDir, mnproc
+      USE MOD_SIZES, ONLY : inputDir, globalDir, mnproc
       USE ADC_CONSTANTS, ONLY: G, PI
-      USE MESH, ONLY : DP, ICS, X, Y, NE, SLAM, SFEA, AID4
+      USE MESH, ONLY : DP, X, Y, NE, SLAM, SFEA, AID4
+      USE BOUNDARIES, ONLY : NFLUXIB64
+      USE WEIR_FLUX, ONLY : RESTART_VEW64_FLUXES
       USE BOUNDARIES, ONLY : NETA, NFLUXB, NFLUXF, NFLUXIB, NFLUXIBP,
      &    NOPE, NVEL, BndBCRiver, LBCODEI, NBV, BARLANHT, BARLANCFSP,
      &    IBCONN, BARINHT, BARINCFSP, BARINCFSB, PIPEHT, PIPECOEF,
@@ -67,21 +69,19 @@ C
      &    I3DSTRec, N3DGD, I3DGDRec, N3DGV, I3DGVRec, N3DGT, I3DGTRec,
      &    DUU_g, DUV_g, DVV_g, UU_g, VV_g, BSX_g, BSY_g, Q_g, WZ_g,
      &    q20_g, l_g, SigT_g, Sal_g, Temp_g, iy
-      USE SUBDOMAIN, ONLY : subdomainOn, enforceBN, readFort015, 
+      USE MOD_SUBDOMAIN, ONLY : subdomainOn, enforceBN, readFort015, 
      &                       openFort019h
 #ifdef CMPI
       USE GLOBAL, ONLY: COMM
 #endif      
-      USE HARM, ONLY : IHARIND, IHABEG, ITHAS, NHAINC, ICHA, CHARMV,
+      USE MOD_HARMONIC_ANALYSIS, ONLY : IHARIND, IHABEG, ITHAS, NHAINC, ICHA, CHARMV,
      &                 NHAGE, NHAGV, NHASE, NHASV, readBinaryHAHotstart,
      &                 checkHAHotstart
-      USE WETDRY, ONLY : initializeWettingAndDrying
+      USE MOD_WETDRY, ONLY : initializeWettingAndDrying
       USE WIND, ONLY : hotstartMeteorologicalForcing, rsget
       USE OWI_ICE, ONLY : NCICE1_INIT, NCICE1_GET  !tcm v49.64.01
-      USE mod_normal_flow_boundary, ONLY : rotate_normal_flux
-      USE mesh, only: SFCX, SFCY, YCSFAC, SFMX
-      USE boundaries, only: CSII, SIII
-      USE RS2,ONLY : RS2INIT,RS2GET           ! sb46.28sb01 added 09/xx/2006
+      USE mod_flux_boundaries, ONLY : hotstartNormalFlowBoundary
+      USE MOD_RS2,ONLY : RS2INIT,RS2GET           ! sb46.28sb01 added 09/xx/2006
 C     Addition for netCDF by MCF 5/18/08 modified by jgf49.28
 #ifdef ADCNETCDF
       USE NETCDFIO, ONLY : readNetCDFHotstart,
@@ -121,21 +121,18 @@ C     Addition for netCDF by MCF 5/18/08 modified by jgf49.28
       INTEGER NCyc, NA, InputFileFmtVn
       INTEGER sd_node_number,fd_node_number
       INTEGER :: NNBB, NNBB1, NNBB2
-      REAL(8) :: RFF1, RFF2
+      INTEGER :: nrsRecords ! records in each radiation stress array in a binary hotstart file
 
 C   kmd48.33bc - add variable for timestep change
       INTEGER NTHS
       REAL(8) ArgT, ArgTP, ArgSAlt
       REAL(8) CCSFEA
-      REAL(8) QTRatio
       REAL(8) SAltMul, S2SFEA
       REAL(8) TPMul
       REAL(8) WTRatio, WindX, WindY, WindMag, WDragCo
       REAL(8) TimeLoc
       REAL(8) ETRATIO
-      REAL(8) QNIN_TMP
       REAL(8) PRDIFF,PRBCKGRND_MH2O     ! tcm v49.16 20100617 added
-      REAL(8) ARG1, ARG2, ARGJ1, ARGJ2  ! tides
 C     jgf46.08 Fine grained ramp functions
       REAL(8) RampExtFlux1   ! Ramp for external flux b.c.s @ITHS-1
       REAL(8) RampExtFlux2   ! Ramp for external flux b.c.s @ITHS
@@ -321,24 +318,6 @@ C        jgf46.34 Added support for IBTYPE=52.
          ! jgf52.08.01: subroutine timestep() uses nodecode. Set it here.
          nodecode(:) = nnodecode(:)
          CALL readAndMapEleToSubdomainInt2D(NOFF, IHOT, IHOTSTP, moderbin)
-
-         if(nrs.ne.0)then
-           CALL readAndMapToSubdomain2d(RSNX1, IHOT, IHOTSTP, moderbin)
-           CALL readAndMapToSubdomain2d(RSNY1, IHOT, IHOTSTP, moderbin)
-           CALL readAndMapToSubdomain2d(RSNX2, IHOT, IHOTSTP, moderbin)
-           CALL readAndMapToSubdomain2d(RSNY2, IHOT, IHOTSTP, moderbin)
-           if(nrs.eq.3)then
-              CALL readAndMapToSubdomain2d(SWAN_RSNX1, IHOT, IHOTSTP, moderbin)
-              CALL readAndMapToSubdomain2d(SWAN_RSNY1, IHOT, IHOTSTP, moderbin)
-              CALL readAndMapToSubdomain2d(SWAN_RSNX2, IHOT, IHOTSTP, moderbin)
-              CALL readAndMapToSubdomain2d(SWAN_RSNY2, IHOT, IHOTSTP, moderbin)
-           else
-              IHOTSTP=IHOTSTP+4*np_g
-           endif
-         else
-           IHOTSTP=IHOTSTP+8*np_g
-         endif
-
 C
          READ(IHOT,*) IDMY
          READ(IHOT,*) NSCOUE
@@ -544,6 +523,41 @@ C        jgf46.34 Added support for IBTYPE=52.
          nodecode(:) = nnodecode(:)
          CALL readAndMapEleToSubdomainInt2D(NOFF, IHOT, IHOTSTP, moderbin)
 C
+C        writeHotstart always writes the wave radiation stress block
+C        next: rsx1, rsy1, rsx2, rsy2, then the SWAN rsx1, rsy1, rsx2,
+C        rsy2, each a nodal array, with zeros in place of the arrays a
+C        run does not have. Read the ones this run uses and skip the
+C        rest, so that the records after the block are read from the
+C        right place. The arrays have one record per subdomain node in
+C        serial or in subdomain files, and one per fulldomain node in a
+C        fulldomain file read in parallel, as in readAndMapToSubdomain2D.
+         IF ((MNPROC.eq.1).or.(READ_LOCAL_HOT_START_FILES.eqv..true.))
+     &      THEN
+            nrsRecords = NP
+         ELSE
+            nrsRecords = NP_G
+         ENDIF
+         IF (NRS.ne.0) THEN
+            CALL readAndMapToSubdomain2D(RSNX1, IHOT, IHOTSTP, moderbin)
+            CALL readAndMapToSubdomain2D(RSNY1, IHOT, IHOTSTP, moderbin)
+            CALL readAndMapToSubdomain2D(RSNX2, IHOT, IHOTSTP, moderbin)
+            CALL readAndMapToSubdomain2D(RSNY2, IHOT, IHOTSTP, moderbin)
+         ELSE
+            IHOTSTP = IHOTSTP + 4*nrsRecords
+         ENDIF
+         IF (NRS.eq.3) THEN
+            CALL readAndMapToSubdomain2D(SWAN_RSNX1, IHOT, IHOTSTP,
+     &                                   moderbin)
+            CALL readAndMapToSubdomain2D(SWAN_RSNY1, IHOT, IHOTSTP,
+     &                                   moderbin)
+            CALL readAndMapToSubdomain2D(SWAN_RSNX2, IHOT, IHOTSTP,
+     &                                   moderbin)
+            CALL readAndMapToSubdomain2D(SWAN_RSNY2, IHOT, IHOTSTP,
+     &                                   moderbin)
+         ELSE
+            IHOTSTP = IHOTSTP + 4*nrsRecords
+         ENDIF
+C
          READ(IHOT,REC=IHOTSTP) IDMY ; IHOTSTP = IHOTSTP + 1
          READ(IHOT,REC=IHOTSTP) NSCOUE ; IHOTSTP = IHOTSTP + 1
          READ(IHOT,REC=IHOTSTP) IDMY ; IHOTSTP = IHOTSTP + 1
@@ -716,7 +730,12 @@ C     ---------------------------------------------
       ! run (i.e, in the fort.15 file) ... if so, this affects any 
       ! calculation of time in seconds since cold start, and any 
       ! feature that counts time steps since cold start
-      DTDPHS=TimeLoc/ITHS  ! Set up time step information for hotstart file.
+Casey 140701: Protect for case when ITHS=0
+      IF(ITHS.NE.0)THEN
+         DTDPHS=TimeLoc/ITHS  ! Set up time step information for hotstart file.
+      ELSE
+         DTDPHS=DTDP
+      ENDIF
       dtChange = DTDPHS - DTDP
       ! we don't use .ne. for dtChange b/c of the limitations in machine precision
       IF ( (abs(dtChange).gt.1.0e-10).OR.
@@ -850,7 +869,7 @@ C.... FIND THE PROPER PLACE IN THE APERIODIC ELEVATION SPECIFIED
 C.... BOUNDARY CONDITION FILE IF IT IS REQURIED.
 
        if(subdomainOn.and.enforceBN.eq.1) then ! NCSU Subdomain
-           call openFort019H(TimeLoc)          ! NCSU Subdomain
+           call openFort019H()          ! NCSU Subdomain
        endif                                   ! NCSU Subdomain
 
 C      IF((NOPE.GT.0).AND.(NBFR.EQ.0)) THEN
@@ -896,157 +915,19 @@ C      IF((NOPE.GT.0).AND.(NBFR.EQ.0)) THEN
          ENDIF
       ENDIF
 
-C......FIND PROPER PLACE IN THE APERIODIC NORMAL FLOW BOUNDARY CONDITION
-C......FILE IF IT IS REQUIRED
+C......RESTORE THE SPECIFIED NORMAL FLOW BOUNDARY CONDITION, LOCATING THE
+C......PROPER PLACE IN THE APERIODIC NORMAL FLOW FILE IF IT IS REQUIRED
 
-      IF((NFLUXF.EQ.1).AND.(NFFR.EQ.0)) THEN
-         IF(NSCREEN.NE.0.AND.MYPROC.EQ.0) WRITE(ScreenUnit,1112)
-         WRITE(16,1112)
-         IF(NSCREEN.NE.0.AND.MYPROC.EQ.0) WRITE(ScreenUnit,1978)
-         WRITE(16,1978)
- 1978    FORMAT(/,1X,'LOCATING NORMAL FLOW INFORMATION IN UNIT 20',/)
-         OPEN(20,FILE=TRIM(INPUTDIR)//'/'//'fort.20')
-         READ(20,*) FTIMINC
-         QTIME1=STATIM*86400.D0
-         QTIME2=QTIME1+FTIMINC
-         DO J=1,NVEL
-            QNIN1(J)=0.D0
-            IF((LBCODEI(J).EQ.2).OR.(LBCODEI(J).EQ.12)
-     &           .OR.(LBCODEI(J).EQ.22))THEN
-                READ(20,*) QNIN1(J)
-            ELSEIF(LBCODEI(J).EQ.32)THEN
-                READ(20,*) QNIN1(J), ENIN1(J)
-            ENDIF
-         END DO
-         DO J=1,NVEL
-            QNIN2(J)=0.D0
-            IF((LBCODEI(J).EQ.2).OR.(LBCODEI(J).EQ.12)
-     &           .OR.(LBCODEI(J).EQ.22))THEN
-                READ(20,*) QNIN2(J)
-            ELSEIF(LBCODEI(J).EQ.32)THEN
-                READ(20,*) QNIN2(J), ENIN2(J)
-            ENDIF
-         END DO
-
-         DO IT=1,ITHS-1
-            TIMEIT=IT*DTDPHS + STATIM*86400.D0 ! kmd48.33bc - changed DTDP to DTDPHS
-            IF(TIMEIT.GT.QTIME2) THEN
-               QTIME1=QTIME2
-               QTIME2=QTIME2+FTIMINC
-               DO J=1,NVEL
-                  IF((LBCODEI(J).EQ.2).OR.(LBCODEI(J).EQ.12).OR.(LBCODEI(J).EQ.22))THEN
-                     QNIN1(J)=QNIN2(J)
-                     READ(20,*) QNIN2(J)
-                  ELSEIF(LBCODEI(J).EQ.32)THEN
-                     QNIN1(J)=QNIN2(J)
-                     ENIN1(J)=ENIN2(J)
-                     READ(20,*) QNIN2(J), ENIN2(J)
-                  ENDIF
-               END DO
-            ENDIF
-         END DO
-
-         QTRATIO=(TIMEIT-QTIME1)/FTIMINC
-         QN1=RampExtFlux1*(QNIN1+QTRATIO*(QNIN2-QNIN1))
-         EN1=RampExtFlux1*(ENIN1+QTRATIO*(ENIN2-ENIN1))
-
-         IF(TimeLoc.GT.QTIME2) THEN
-            QTIME1=QTIME2
-            QTIME2=QTIME1+FTIMINC
-            DO J=1,NVEL
-               IF((LBCODEI(J).EQ.2).OR.(LBCODEI(J).EQ.12).OR.(LBCODEI(J).EQ.22))THEN
-                  QNIN1(J)=QNIN2(J)
-                  READ(20,*) QNIN_TMP
-                  QNIN2(J) = rotate_normal_flux(ICS, J, QNIN_TMP)
-               ELSEIF(LBCODEI(J).EQ.32)THEN
-                  QNIN1(J)=QNIN2(J)
-                  ENIN1(J)=ENIN2(J)
-                  READ(20,*) QNIN_TMP, ENIN2(J)
-                  QNIN2(J) = rotate_normal_flux(ICS, J, QNIN_TMP)
-               ENDIF
-            END DO
+      IF (NFLUXF.EQ.1) THEN
+         IF ((NFFR.EQ.0).OR.(NFFR.EQ.-1)) THEN
+            IF(NSCREEN.NE.0.AND.MYPROC.EQ.0) WRITE(ScreenUnit,1112)
+            WRITE(16,1112)
+            IF(NSCREEN.NE.0.AND.MYPROC.EQ.0) WRITE(ScreenUnit,1978)
+            WRITE(16,1978)
+ 1978       FORMAT(/,1X,'LOCATING NORMAL FLOW INFORMATION IN UNIT 20',/)
          ENDIF
-
-         QTRATIO=(TimeLoc-QTIME1)/FTIMINC
-         QN2=RampExtFlux2*(QNIN1+QTRATIO*(QNIN2-QNIN1))
-         EN2=RampExtFlux2*(ENIN1+QTRATIO*(ENIN2-ENIN1))
-      ENDIF
-
-! kmd - added in a option to start the river information at the hot start time
-      IF((NFLUXF.EQ.1).AND.(NFFR.EQ.-1)) THEN
-         IF(NSCREEN.NE.0.AND.MYPROC.EQ.0) WRITE(ScreenUnit,1112)
-         WRITE(16,1112)
-         IF(NSCREEN.NE.0.AND.MYPROC.EQ.0) WRITE(ScreenUnit,1978)
-         WRITE(16,1978)
-! 1978    FORMAT(/,1X,'LOCATING NORMAL FLOW INFORMATION IN UNIT 20',/)
-         OPEN(20,FILE=TRIM(INPUTDIR)//'/'//'fort.20')
-         READ(20,*) FTIMINC
-         QTIME1=TIMELOC
-         QTIME2=QTIME1+FTIMINC
-         DO J=1,NVEL
-            QNIN1(J)=0.D0
-            IF((LBCODEI(J).EQ.2).OR.(LBCODEI(J).EQ.12)
-     &           .OR.(LBCODEI(J).EQ.22))THEN
-               READ(20,*) QNIN1(J)
-            ELSEIF(LBCODEI(J).EQ.32)THEN
-               READ(20,*) QNIN1(J), ENIN1(J)
-            ENDIF
-         END DO
-         DO J=1,NVEL
-            QNIN2(J)=0.D0
-            IF((LBCODEI(J).EQ.2).OR.(LBCODEI(J).EQ.12)
-     &           .OR.(LBCODEI(J).EQ.22))THEN
-                READ(20,*) QNIN2(J)
-            ELSEIF(LBCODEI(J).EQ.32)THEN
-                READ(20,*) QNIN2(J), ENIN2(J)
-            ENDIF
-         END DO
-         QTRATIO=(TIMELOC-QTIME1)/FTIMINC
-         QN1=RampExtFlux1*(QNIN1+QTRATIO*(QNIN2-QNIN1))
-         EN1=RampExtFlux1*(ENIN1+QTRATIO*(ENIN2-ENIN1))
-
-         IF(TIMELOC.GT.QTIME2) THEN
-            QTIME1=QTIME2
-            QTIME2=QTIME1+FTIMINC
-            DO J=1,NVEL
-               IF((LBCODEI(J).EQ.2).OR.(LBCODEI(J).EQ.12)
-     &              .OR.(LBCODEI(J).EQ.22))THEN
-                  QNIN1(J)=QNIN2(J)
-                  READ(20,*) QNIN_TMP
-                  QNIN2(J) = rotate_normal_flux(ICS, J, QNIN_TMP)
-               ELSEIF(LBCODEI(J).EQ.32)THEN
-                  QNIN1(J)=QNIN2(J)
-                  ENIN1(J)=ENIN2(J)
-                  READ(20,*) QNIN_TMP,ENIN2(J)
-                  QNIN2(J) = rotate_normal_flux(ICS, J, QNIN_TMP)
-               ENDIF
-            END DO
-         ENDIF
-         QTRATIO=(TIMELOC-QTIME1)/FTIMINC
-         QN2=RampExtFlux2*(QNIN1+QTRATIO*(QNIN2-QNIN1))
-         EN2=RampExtFlux2*(ENIN1+QTRATIO*(ENIN2-ENIN1))
-      ENDIF
-
-C......RESTART THE PERIODIC NORMAL FLOW BOUNDARY CONDITION
-
-      IF((NFLUXF.EQ.1).AND.(NFFR.GT.0)) THEN
-         DO J=1,NFFR
-            IF(FPER(J).EQ.0.) THEN
-               NCYC=0.
-            ELSE
-               NCYC=INT(TimeLoc/FPER(J))
-            ENDIF
-            ARGJ1=FAMIG(J)*(TimeLoc-DTDPHS-NCYC*FPER(J))+FFACE(J) ! kmd48.33bc - changed from DTDP to DTDPHS
-            ARGJ2=FAMIG(J)*(TimeLoc-NCYC*FPER(J))+FFACE(J)
-            RFF1=FFF(J)*RampExtFlux1
-            RFF2=FFF(J)*RampExtFlux2
-            DO I=1,NVEL
-               ARG1=ARGJ1-QNPH(J,I)
-               ARG2=ARGJ2-QNPH(J,I)
-               QN1(I)=QN1(I)+rotate_normal_flux(ICS, I, QNAM(J,I)*RFF1*COS(ARG1))
-               QN2(I)=QN2(I)+rotate_normal_flux(ICS, I, QNAM(J,I)*RFF2*COS(ARG2))
-            END DO
-         END DO
+         CALL hotstartNormalFlowBoundary(TimeLoc, ITHS,
+     &                                   RampExtFlux1, RampExtFlux2)
       ENDIF
 
 C...
@@ -1224,6 +1105,14 @@ C.............RESET INFORMATION FOR K TIME LEVEL
          END DO
       ENDIF
 cjjwm001 - end add
+
+C...
+C...  RESTART THE OVER-WALL FLOW ON IBTYPE=64 (VEW) BOUNDARIES. THE FLUXES
+C...  ARE NOT IN THE HOTSTART FILE; REBUILD THEM FROM ETA1 AND ETA2
+C...
+      IF(NFLUXIB64.EQ.1) THEN
+         CALL RESTART_VEW64_FLUXES(TimeLoc,RampIntFlux1,RampIntFlux2)
+      ENDIF
 
 C-------------------TIME VARYING BATHYMETRY FIELDS-------------------------
 C... update the time varying bathymetry if used
@@ -2060,20 +1949,21 @@ c******************************************************************************
 
       SUBROUTINE HOTSTART_3D(TimeLoc,ITHS)
       USE GLOBAL_3DVS
+      USE MOD_SIZES, ONLY : WRITE_LOCAL_FILES, MNPROC, GLOBALDIR
       USE MESH, ONLY : NP, AGRID
       USE WRITE_OUTPUT, ONLY : initOutput3D
-      USE BOUNDARIES, ONLY : NOPE, NETA, NBD, totalbcrivernodes, 
+      USE BOUNDARIES, ONLY : NOPE, NETA, totalbcrivernodes, 
      &   BndBCRiver 
 C   kmd48.33bc - variable information needed from the global.F file
 ! kmd - added variables for river information
-      USE GLOBAL, ONLY : RES_BC_FLAG, RBCTIME1, RBCTIME2,
-     &                   RBCTIMEINC, SBCTIME1, SBCTIME2,
+      USE GLOBAL, ONLY : RES_BC_FLAG,
+     &                   SBCTIME1, SBCTIME2,
      &                   SBCTIMEINC, TBCTIME1, TBCTIME2,
-     &                   TBCTIMEINC, BCSTATIM, RBCRATIO,
-     &                   LNM_BC1, LNM_BC2, TIMEIT, STATIM,
+     &                   TBCTIMEINC,
+     &                   TIMEIT, STATIM,
      &                   SBCSTATIM, TBCSTATIM, SBCRATIO,
-     &                   TBCRATIO, DTDPHS, LNM_BC,
-     &                   BCFLAG_LNM, BCFLAG_TEMP, TTBCTIME1,
+     &                   TBCRATIO, DTDPHS,
+     &                   BCFLAG_TEMP, TTBCTIME1,
      &                   TTBCTIME2, TTBCSTATIM, TTBCTIMEINC,
      &                   q_heat1, q_heat2, HFLUX, TTBCRATIO,
      &                   RIVBCTIMINC, RIVBCTIME1,RIVBCTIME2,
@@ -2081,6 +1971,8 @@ C   kmd48.33bc - variable information needed from the global.F file
       use mod_logging, only: t_log_scope, init_log_scope,
      &                       DEBUG, ECHO, INFO, WARNING, ERROR,
      &                       allMessage, screenMessage
+      USE mod_baroclinic, ONLY : hotstartLNMBoundaryConditions,
+     &   initializeDiagnosticLNMBoundaryConditions
       IMPLICIT NONE
       INTEGER :: IRType                  !number of fields in output file
       INTEGER :: NH, N                   !horizontal & vertical loop counters
@@ -2092,7 +1984,6 @@ C  kmd48.33bc - new variables
 
       CHARACTER(80) :: CDUM80
 
-      INTEGER :: IINDX
       INTEGER :: NumofNodes, K
       REAL(8),ALLOCATABLE :: TMP(:,:)
 
@@ -2113,50 +2004,7 @@ C.. RJW bug fix in format 498 (kendra found this)
 C  kmd48.33bc - restart boundary condtions for baroclinic simulations
        IF((RES_BC_FLAG.GT.0).AND.(CBAROCLINIC)) THEN
          IF ((ABS(RES_BC_FLAG).GE.1).AND.(NOPE.GT.0)) THEN
-            IF (BCFLAG_LNM.EQ.1) THEN
-              OPEN(35,FILE=TRIM(INPUTDIR)//'/'//'fort.35')
-              RBCTIME1=BCSTATIM*86400.d0
-              RBCTIME2=RBCTIME1+RBCTIMEINC
-              READ(35,'(A)') CDUM80
-              DO NumofBCNodes=1,NETA
-                 READ(35,*) NOD,LNM_BC1(NumofBCNodes)
-              END DO
-              READ(35,'(A)') CDUM80
-              DO NumofBCNodes=1,NETA
-                 READ(35,*) NOD,LNM_BC2(NumofBCNodes)
-              END DO
-              DO IT=1,ITHS
-                 TIMEIT=IT*DTDPHS + STATIM*86400.D0
-                 IF(TIMEIT.GT.RBCTIME2) THEN
-                    RBCTIME1=RBCTIME2
-                    RBCTIME2=RBCTIME1+RBCTIMEINC
-                    READ(35,'(A)') CDUM80
-                    DO NumofBCNodes=1,NETA
-                       LNM_BC1(NumofBCNodes)=LNM_BC2(NumofBCNodes)
-                       READ(35,*) NOD,LNM_BC2(NumofBCNodes)
-                    END DO
-                 END IF
-              END DO
-              IF(TimeLoc.GT.RBCTIME2) THEN
-                 RBCTIME1=RBCTIME2
-                 RBCTIME2=RBCTIME2+RBCTIMEINC
-                 READ(35,'(A)') CDUM80
-                 DO NumofBCNodes=1,NETA
-                   LNM_BC1(NumofBCNodes)=LNM_BC2(NumofBCNodes)
-                   READ(35,*) NOD,LNM_BC2(NumofBCNodes)
-                 END DO
-              END IF
-              RBCRATIO=(TIMEIT-RBCTIME1)/RBCTIMEINC
-            ELSE IF (BCFLAG_LNM.EQ.2) THEN
-              ! to be added later but currently information
-              ! is taken in two ways from the HYCOM results
-            ELSE IF (BCFLAG_LNM.EQ.3) THEN
-              DO NumofBCNodes=1,NETA
-                 IINDX=NBD(NumofBCNodes)
-                 LNM_BC1(NumofBCNodes)=ETA2(IINDX)
-                 LNM_BC2(NumofBCNodes)=LNM_BC1(NumofBCNodes)
-              END DO
-            END IF
+            CALL hotstartLNMBoundaryConditions(ITHS, TimeLoc)
          END IF
          IF ((ABS(RES_BC_FLAG).EQ.2).OR.(ABS(RES_BC_FLAG).EQ.4)) THEN
             IF (NOPE.GT.0) THEN
@@ -2255,7 +2103,8 @@ C  kmd48.33bc - restart boundary condtions for baroclinic simulations
                   IF(TIMEIT.GT.TTBCTIME2) THEN
                      TTBCTIME1=TTBCTIME2
                      TTBCTIME2=TTBCTIME1+TTBCTIMEINC
-                     DO NumofNodes=1,NH
+               !170109 Rosemary Changed NH to NP
+                     DO NumofNodes=1,NP
                        q_heat1(NumofNodes)=q_heat2(NumofNodes)
                        READ(38,*) NOD, q_heat2(NumofNodes)
                      END DO
@@ -2356,25 +2205,15 @@ C  kmd48.33bc - restart boundary condtions for baroclinic simulations
             END IF ! end if for heat flux file
          END IF ! end if for temperature boundary and heat flux
       ELSE IF ((RES_BC_FLAG.LT.0).AND.(CBAROCLINIC).AND.(NOPE.GT.0)) THEN
-         IF (BCFLAG_LNM.EQ.1) THEN
-            OPEN(35,FILE=TRIM(INPUTDIR)//'/'//'fort.35')
-            READ(35,'(A)') CDUM80
-            DO NumofBCNodes=1,NETA
-                READ(35,*) NOD,LNM_BC(NumofBCNodes)
-            END DO
-         ELSE IF (BCFLAG_LNM.EQ.2) THEN
-            ! add later
-         ELSE IF (BCFLAG_LNM.EQ.3) THEN
-            DO NumofBCNodes=1,NETA
-               IINDX=NBD(NumofBCNodes)
-               LNM_BC(NumofBCNodes)=ETA2(IINDX)
-             END DO
-         END IF
+         CALL initializeDiagnosticLNMBoundaryConditions()
       END IF
 
 C kmd - River information for boundary conditions
-      IF (BndBCRiver) THEN
-        OPEN(39,FILE=TRIM(INPUTDIR)//'/'//'fort.39')
+!Seun 251227: Read fort.39 only for IDEN=2/3/4 (prognostic river T/S BCs)
+      IF (BndBCRiver .AND. (IDEN.EQ.2 .OR. IDEN.EQ.3 .OR.
+     &    IDEN.EQ.4)) THEN
+        OPEN(39,FILE=TRIM(INPUTDIR)//'/'//'fort.39',
+     &       STATUS='OLD',ACTION='READ')
         READ(39,*) RIVBCTIMINC, RIVBCSTATIM
         RIVBCTIME1=RIVBCSTATIM*86400.d0
         RIVBCTIME2=RIVBCTIME1+RIVBCTIMINC
@@ -2512,17 +2351,35 @@ C     jgf46.27 Replaced IRType with IDen
 !kmd48.33bc - added in the information to make a file with all the
 !             top temperature boundary condition information in
 
-      CALL initOutput3D(44, I3DGD, NDSET3DGD, NP, NP_g,
-     &                        NSPO3DGD, IRType, I3DGDRec)
-      IF(I3DGD.EQ.-1) THEN         !start a new ASCII file
-        IF((IDEN.EQ.3).OR.(IDEN.EQ.4)) THEN
-          IF (BCFLAG_TEMP.NE.0) THEN
-            OPEN(47,FILE=TRIM(LOCALDIR)//'/'//'fort.47')
-            WRITE(47,499) RUNDES,RUNID,AGRID
-            WRITE(47,498) NDSet3DGD,NP,DTDP*NSpo3DGD,NSpo3DGD,1
-            CLOSE(47)
-          END IF
-        END IF
+!      CALL initOutput3D(44, I3DGD, NDSET3DGD, NP, NP_g,
+!     &                        NSPO3DGD, IRType, I3DGDRec)
+
+! arash June 23 2016
+      CALL initOutput3D(44, I3DGD, NDSET3DGD, NP, NP_G,
+     &                        NSPO3DGD, IDen, I3DGDRec)
+
+      IF (ABS(I3DGD).EQ.1) THEN
+         IF ((MNPROC.EQ.1.).OR.(WRITE_LOCAL_FILES.eqv..true.)) THEN
+            IF((IDEN.EQ.3).OR.(IDEN.EQ.4)) THEN
+               IF (BCFLAG_TEMP.NE.0) THEN
+                  OPEN(47,FILE=TRIM(LOCALDIR)//'/'//'fort.47')
+                  WRITE(47,499) RUNDES,RUNID,AGRID
+                  WRITE(47,498) NDSet3DGD,NP,DTDP*NSpo3DGD,NSpo3DGD,1
+                  CLOSE(47)
+               END IF
+            END IF
+         ENDIF
+         IF ((MNPROC.GT.1.).AND.(WRITE_LOCAL_FILES.eqv..false.).and.
+     &       (myProc.eq.0)) THEN
+            IF((IDEN.EQ.3).OR.(IDEN.EQ.4)) THEN
+               IF (BCFLAG_TEMP.NE.0) THEN
+                  OPEN(47,FILE=TRIM(GLOBALDIR)//'/'//'fort.47')
+                  WRITE(47,499) RUNDES,RUNID,AGRID
+                  WRITE(47,498) NDSet3DGD,NP,DTDP*NSpo3DGD,NSpo3DGD,1
+                  CLOSE(47)
+               END IF
+            END IF
+         ENDIF
       ENDIF
 
 c.... Initialize the global 3D velocity output file (Unit 45)
@@ -2825,7 +2682,7 @@ C     to a subdomain array.
 C     kmd: Updated to include a real format option
 C-----------------------------------------------------------------------
       subroutine readAndMapToSubdomain2D(sd_array, lun, counter, method)
-      USE SIZES, ONLY : MNPROC, READ_LOCAL_HOT_START_FILES
+      USE MOD_SIZES, ONLY : MNPROC, READ_LOCAL_HOT_START_FILES
       USE GLOBAL, ONLY : NP_G, NODES_LG
       USE MESH, ONLY : NP
       use mod_logging, only: ERROR, t_log_scope, init_log_scope, allMessage,
@@ -2897,7 +2754,7 @@ C     to a subdomain array.
 C     kmd: Updated to include real format option
 C-----------------------------------------------------------------------
       subroutine readAndMapToSubdomainInt2D(sd_array, lun, counter, method)
-      USE SIZES, ONLY : MNPROC, READ_LOCAL_HOT_START_FILES
+      USE MOD_SIZES, ONLY : MNPROC, READ_LOCAL_HOT_START_FILES
       USE GLOBAL, ONLY : NP_G, NODES_LG
       USE MESH, ONLY : NP
       use mod_logging, only: t_log_scope, init_log_scope,
@@ -2971,7 +2828,7 @@ C     mapping).
 C     kmd : Updated to include a real format option
 C-----------------------------------------------------------------------
       subroutine readAndMapEleToSubdomainInt2D(sd_array, lun, counter,method)
-      USE SIZES, ONLY : MNPROC, READ_LOCAL_HOT_START_FILES
+      USE MOD_SIZES, ONLY : MNPROC, READ_LOCAL_HOT_START_FILES
       USE GLOBAL, ONLY : NE_G, IMAP_EL_LG
       USE MESH, ONLY : NE
       use mod_logging, only: t_log_scope, init_log_scope,
@@ -3047,10 +2904,10 @@ C     kmd : Updated to include a real format option
 C-----------------------------------------------------------------------
       subroutine readAndMapToSubdomain3D(sd_array, nfen, lun, counter,method)
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
-      USE SIZES, ONLY : MNPROC, READ_LOCAL_HOT_START_FILES
+      USE MOD_SIZES, ONLY : MNPROC, READ_LOCAL_HOT_START_FILES
       USE GLOBAL, ONLY : NP_G, NODES_LG
       USE MESH, ONLY : NP
-      USE HARM, ONLY : binaryRead3D
+      USE MOD_HARMONIC_ANALYSIS, ONLY : binaryRead3D
       use mod_logging, only: t_log_scope, init_log_scope,
      &                       allMessage, DEBUG
       IMPLICIT NONE

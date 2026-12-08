@@ -193,6 +193,7 @@ The basic file structure is shown below. Each line of input data is represented 
    :ref:`NCDATE <NCDATE>`
    **[The following Fortran namelist lines are optional, but if they appear, they must appear at the very end of the fort.15 file.]**
    :ref:`&AliDispersionControl <controlling_dispersive_behavior>` :ref:`CAliDisp=logicalValue <controlling_dispersive_behavior>`, :ref:`Cs=floatValue <controlling_dispersive_behavior>`, :ref:`Ad=floatValue <controlling_dispersive_behavior>`, :ref:`Bd=floatValue <controlling_dispersive_behavior>` /
+   :ref:`&boundaryControl <boundaryControl>` :ref:`IMPLICIT_WEIR=logicalValue <IMPLICIT_WEIR>`, :ref:`WEIR_TOTAL_HEAD=logicalValue <WEIR_TOTAL_HEAD>`, :ref:`WEIR_PAIR_BLOCK_JACOBI=logicalValue <WEIR_PAIR_BLOCK_JACOBI>` /
    :ref:`&densityControl <densitycontrol_namelist>` :ref:`densityRunType='stringValue' <densitycontrol_namelist>`, :ref:`densityFileName='stringValue' <densitycontrol_namelist>`, :ref:`densityTimeIterator=integerValue <densitycontrol_namelist>`, :ref:`densityForcingType='stringValue' <densitycontrol_namelist>` /
    :ref:`&dynamicWaterLevelCorrectionControl <dynamic_water_level_correction>` :ref:`dynamicWaterLevelCorrectionFileName='stringValue' <dynamic_water_level_correction>`, :ref:`dynamicWaterLevelCorrectionMultiplier=floatValue <dynamic_water_level_correction>`, :ref:`dynamicWaterLevelCorrectionRampStart=floatValue <dynamic_water_level_correction>`, :ref:`dynamicWaterLevelCorrectionRampEnd=floatValue <dynamic_water_level_correction>`, :ref:`dynamicWaterLevelCorrectionRampReferenceTime='stringValue' <dynamic_water_level_correction>`, :ref:`dynamicWaterLevelCorrectionSkipSnaps=integerValue <dynamic_water_level_correction>` /
    :ref:`&Smag_Control <smagorinsky_eddy_viscosity>` :ref:`SMAG_LOWER_LIM=floatValue <smagorinsky_eddy_viscosity>`, :ref:`SMAG_UPPER_LIM=floatValue <smagorinsky_eddy_viscosity>` /
@@ -204,7 +205,7 @@ The basic file structure is shown below. Each line of input data is represented 
    :ref:`&TVWControl <TVWControl>` :ref:`use_TVW=logicalValue <use_TVW>`, :ref:`TVW_file='stringValue' <TVW_file>`, :ref:`nout_TVW =integerValue <nout_TVW>`, :ref:`touts_TVW =floatValue <touts_TVW>`, :ref:`toutf_TVW=floatValue <toutf_TVW>`, :ref:`nspool_TVW =integerValue <nspool_TVW>` /
    &WarnElevControl :ref:`WarnElev=floatValue <WarnElev>`, :ref:`ErrorElev=floatValue <ErrorElev>`, :ref:`WarnElevDump=logicalValue <WarnElevDump>`, :ref:`WarnElevDumpLimit=integerValue <WarnElevDumpLimit>` /
    :ref:`&waveCoupling <waveCoupling>` :ref:`WindWaveMultiplier=floatValue <WindWaveMultiplier>` /
-   :ref:`&wetDryControl <wetDryControl>` :ref:`outputNodeCode=logicalValue <outputNodeCode>`, :ref:`outputNOFF=logicalValue <outputNOFF>`, :ref:`noffActive=logicalValue <noffActive>` /
+   :ref:`&wetDryControl <wetDryControl>` :ref:`outputNodeCode=logicalValue <outputNodeCode>`, :ref:`outputNOFF=logicalValue <outputNOFF>`, :ref:`noffActive=logicalValue <noffActive>`, :ref:`gwceHistoryPrevWet=logicalValue <gwceHistoryPrevWet>` /
 
 Example
 -------

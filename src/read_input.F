@@ -37,7 +37,7 @@ C     READS INPUT FILES
 C
 C-----------------------------------------------------------------------
       SUBROUTINE READ_INPUT()
-      USE SIZES          
+      USE MOD_SIZES          
       USE GLOBAL, only: toutsge, toutfge, nspoolge, im, ff, bountag, 
      &   noutge, use_tvw, nfover, warnelev, ihot, hss,
      &   smag_lower_lim, iwarnelevdump, warnelevdump, errorelev, c2ddi,
@@ -85,6 +85,7 @@ C-----------------------------------------------------------------------
      &   StatPartWetFix, How2FixStatPartWet, cgwce_hdp, ifnl_hdp, 
      &   CAliDisp, IFSFM, usingDynamicWaterLevelCorrection,slim,windlim,
      &   directvelWD,useHF,Limit_WaveStressGrad, directvelWD,useHF, 
+     &   gwceHistoryPrevWet,
      &   WarnVel, toLowercase,UseInterpInset,found_InterpInset_Namelist,
      &   Pfile_inset, Wfile_inset, InsetControlFile, TimeConv, logNamelistReadStatus,
      &   dg_cont, rainflag
@@ -92,6 +93,8 @@ C-----------------------------------------------------------------------
      &   , SWAN_OutputHS, SWAN_OutputDIR,
      &    SWAN_OutputTM01, SWAN_OutputTPS, SWAN_OutputWIND,
      &    SWAN_OutputTM02, SWAN_OutputTMM10
+Casey 251212: Adding time control.
+     &   , RunStartDateTime
 #endif
 #ifdef DATETIME
      &   ,basedatetime
@@ -99,7 +102,7 @@ C-----------------------------------------------------------------------
      &   ,NUOPC4WAV, NUOPC4MET
       USE ADC_CONSTANTS, ONLY: G, Ad, Bd, Cs, Cs2,
      &                     waveWindMultiplier,deg2rad,rhoAir,
-     &                     rad2deg,omega,WaveStressGrad_Cap
+     &                     rad2deg,omega,WaveStressGrad_Cap, pi
 
       USE MESH, ONLY : NE, SLAM0, SFEA0, BCXY, RMAX, ICS, X, Y, DP, NP,
      &   SLAM, SFEA, NM, readMesh, initializeMesh, initializeBoundaries,
@@ -125,13 +128,15 @@ C-----------------------------------------------------------------------
      &   useAdaptiveFilter,
      &   outputFort48,
      &   initialize_baroclinic3d_namelist_options
-      USE SUBDOMAIN, ONLY : subdomainOn
+      USE MOD_SUBDOMAIN, ONLY : subdomainOn
       USE WRITE_OUTPUT, ONLY : outputNodeCode, outputNOFF
-      USE HARM
+      USE MOD_HARMONIC_ANALYSIS
       USE WEIR, ONLY: BARMIN64_SUBM, BARMIN64_NOSUBM, BARMIN64_SLIM,
      &   BARSLIM64_ELEM, BARSLIM64_EDGE
 
       USE WEIR, ONLY: FOUND_TVW_NML
+      USE WEIR_PAIRS, ONLY: IMPLICIT_WEIR, WEIR_TOTAL_HEAD,
+     &   WEIR_PAIR_BLOCK_JACOBI
       USE TIME_VARYING_WEIR_BOUNDARY
       USE OWIWIND,ONLY: nPowellSearchDomains
       USE mod_nws08, only: setNws08f15Parameters, readNws08Namelist, getVortexModelStringNws8 => getVortexModelString
@@ -149,7 +154,7 @@ C-----------------------------------------------------------------------
      &   dynamicWaterLevelCorrectionMultiplier,
      &   read_NWS14_NetCdf_using_core_0
       USE OWIWIND,ONLY: nPowellSearchDomains
-      USE WETDRY, ONLY : noffActive, velmin
+      USE MOD_WETDRY, ONLY : noffActive, velmin
       USE ITPACKV
       USE GWCE, ONLY : a00, b00, c00, convcr, isldia, itmax,
      &   invertedBarometerOnElevationBoundary
@@ -189,7 +194,7 @@ Casey 180318: Added NWS=13
 #endif
 !JLW: add subgrid
       use iso_fortran_env, only: output_unit
-      USE subgrid, only: subgridFilename, level0, level1, phi_time_derivative
+      USE subgrid, only: subgridFilename, subgrid_level0, subgrid_level1, phi_time_derivative
       use mod_tidepotential, only: tidePotential, t_tidePotential
       use mod_logging, only: allMessage, logMessage, ERROR, WARNING,
      &   INFO, ECHO, screenUnit, nscreen, nabout, t_log_level,
@@ -227,6 +232,8 @@ C
       real(8) :: k2Value = 0.302D0
       real(8) :: h2Value = 0.609D0
       logical :: UniformResMoonSunTimeData = .false.
+      logical :: level0 = .false.
+      logical :: level1 = .false.
 
       CHARACTER(len=1000) namelistSpecifier ! used in log messages
       CHARACTER(len=1024) :: scratchMessage ! message buffer
@@ -235,6 +242,8 @@ C
       NAMELIST /SWANOutputControl/ SWAN_OutputHS, SWAN_OutputDIR,
      &    SWAN_OutputTM01, SWAN_OutputTPS, SWAN_OutputWIND,
      &    SWAN_OutputTM02, SWAN_OutputTMM10
+Casey 251212: Adding time control.
+      NAMELIST /SWANTimeControl/ RunStartDateTime
 #endif
       NAMELIST /metControl/ WindDragLimit,DragLawString,outputWindDrag,
      &  rhoAir, invertedBarometerOnElevationBoundary,
@@ -244,12 +253,15 @@ C
      &  noffActive, StatPartWetFix, How2FixStatPartWet,
 C.... DMW 202207 Add options for controlling slope/wind limiting and
 C.... "new" formula for computing vel in wetting/drying routine
-     &  slim, windlim, directvelWD, useHF
+     &  slim, windlim, directvelWD, useHF, gwceHistoryPrevWet
       NAMELIST /inundationOutputControl/ inundationOutput, inunThresh
 C.... SB
       NAMELIST /VEW1DChannelControl/ activateVEW1DChannelWetPerimeter,
      &  BARMIN64_SUBM, BARMIN64_NOSUBM, BARMIN64_SLIM, 
      &  BARSLIM64_ELEM, BARSLIM64_EDGE
+C     Flux boundaries: internal barrier weirs (IBTYPE 4/24)
+      NAMELIST /boundaryControl/ IMPLICIT_WEIR, WEIR_TOTAL_HEAD,
+     &  WEIR_PAIR_BLOCK_JACOBI
 C.... DMW
       NAMELIST /TVWControl/ USE_TVW,TVW_FILE,NOUT_TVW,TOUTS_TVW,
      &                      TOUTF_TVW,NSPOOL_TVW
@@ -469,6 +481,16 @@ c     a non-default value we can determine this was the case.
      &    " SWAN_OutputTMM10=",SWAN_OutputTMM10
       call logMessage(ECHO,trim(scratchMessage))
       rewind(15)
+Casey 251212: Adding time control.
+      namelistSpecifier = 'SWANTImeControl'
+      RunStartDateTime = "-99999"
+      read(unit=15,nml=SWANTimeControl,iostat=ios,iomsg=ios_nml_error_msg)
+      call logNamelistReadStatus(namelistSpecifier, ios, ios_nml_error_msg)
+      call logMessage(ECHO,
+     &    "The values of SWANTImeControl are as follows:")
+      write(scratchMessage,*) "RunStartDateTime = ",RunStartDateTime
+      call logMessage(ECHO,trim(scratchMessage))
+      rewind(15)
 #endif
       !
       ! jgf51.42: Add a namelist for the user to control subdomain
@@ -645,6 +667,9 @@ C.... "new" formula for computing vel in wetting/drying routine
       call logMessage(ECHO,trim(scratchMessage))
       write(scratchMessage,'(a,l)') "useHF=",useHF
       call logMessage(ECHO,trim(scratchMessage))
+      write(scratchMessage,'(a,l)') "gwceHistoryPrevWet=",
+     &   gwceHistoryPrevWet
+      call logMessage(ECHO,trim(scratchMessage))
 C.... DMW
       rewind(15)
 
@@ -673,6 +698,8 @@ C.... DMW
       call logMessage(ECHO,trim(scratchMessage))
       write(scratchMessage,*) "phi_time_derivative=",phi_time_derivative
       call logMessage(ECHO,trim(scratchMessage))
+      subgrid_level0 = level0
+      subgrid_level1 = level1
       rewind(15)
 
 c...  tcm v52.30.01 Addtions for Using Smagorinsky Namelist Options
@@ -787,6 +814,18 @@ C     Channel wet perimeter for bottom friction 11/06/2023 sb
       write(scratchMessage,'(a,f15.7)') "BARSLIM64_ELEM=",BARSLIM64_ELEM
       call logMessage(ECHO,trim(scratchMessage))
       write(scratchMessage,'(a,f15.7)') "BARSLIM64_EDGE=",BARSLIM64_EDGE
+      call logMessage(ECHO,trim(scratchMessage))
+      rewind(15)
+
+C     Internal barrier weirs: flux at the new time level (WEIR_PAIRS)
+      namelistSpecifier = 'boundaryControl'
+      READ(UNIT=15,NML=boundaryControl,IOSTAT=ios,IOMSG=ios_nml_error_msg)
+      call logNamelistReadStatus(namelistSpecifier, ios,ios_nml_error_msg)
+      write(scratchMessage,'(a,l1,a,l1)') "IMPLICIT_WEIR=",
+     &   IMPLICIT_WEIR, " WEIR_TOTAL_HEAD=", WEIR_TOTAL_HEAD
+      call logMessage(ECHO,trim(scratchMessage))
+      write(scratchMessage,'(a,l1)') "WEIR_PAIR_BLOCK_JACOBI=",
+     &   WEIR_PAIR_BLOCK_JACOBI
       call logMessage(ECHO,trim(scratchMessage))
       rewind(15)
 
@@ -1590,7 +1629,7 @@ C...
 C...  READ AND PROCESS NOLICA - ADVECTIVE TERM SPATIAL GRADIENT
 C...
       READ(15,*) NOLICA
-      IF((NOLICA.LT.0).OR.(NOLICA.GT.1)) THEN
+      IF((NOLICA.LT.0).OR.(NOLICA.GT.2)) THEN
          CALL terminate(exit_code=ADCIRC_EXIT_FAILURE,
      &                  message="Your selection of NOLICA (a UNIT 15 input parameter) is not an allowable value.")
       ENDIF
@@ -1602,6 +1641,10 @@ C...
       IF(NOLICA.EQ.1) WRITE(16,2056)
  2056 FORMAT(9X,'THE MODEL WILL USE SPATIAL DERIVATIVE ',
      &     'COMPONENTS OF THE ADVECTIVE TERMS')
+      IF(NOLICA.EQ.2) WRITE(16,2059)
+ 2059 FORMAT(9X,'THE MODEL WILL USE SPATIAL DERIVATIVE ',
+     &     'COMPONENTS OF THE ADVECTIVE TERMS',
+     &     /,9X,'WITH A TAYLOR-GALERKIN STREAMLINE CORRECTION')
 
 C...
 C...  READ AND PROCESS NOLICAT - GWCE ADVECTIVE TERM TIME DERIVATIVE
@@ -1663,7 +1706,7 @@ C      ENDIF
          ENDIF
       ENDIF
 
-      IF(NOLICA.NE.NOLICAT) THEN
+      IF(MIN(NOLICA,1).NE.NOLICAT) THEN
          IF(NSCREEN.NE.0.AND.MYPROC.EQ.0) THEN
             WRITE(ScreenUnit,9972)
             WRITE(ScreenUnit,*) 'NOLICAT =',NOLICAT
@@ -2563,6 +2606,28 @@ ckmd   order to turn on the predictor-corrector algorithm.
       END IF
       WRITE(16,9) DTDP
     9 FORMAT(5X,'TIME STEP =',F12.6,5X,'SECONDS',/)
+C...  The implicit weir pairs are not in the predictor-corrector GWCE
+      IF (CPRECOR.AND.IMPLICIT_WEIR) THEN
+         IMPLICIT_WEIR = .FALSE.
+         call logMessage(INFO,'IMPLICIT_WEIR is turned off: it is '
+     &      //'not available with the predictor-corrector GWCE.')
+      ENDIF
+C...  The streamline correction (NOLICA=2) is implemented only in the
+C...  2DDI non-conservative momentum equations.
+      IF ((NOLICA.EQ.2).AND..NOT.(C2DDI.AND.CME_New_NC)) THEN
+         CALL terminate(exit_code=ADCIRC_EXIT_FAILURE,
+     &                  message="NOLICA = 2 requires a 2DDI run with "//
+     &                  "the non-conservative momentum equations "//
+     &                  "(fourth IM digit 1, positive DTDP).")
+      ENDIF
+C...  The NOLICA=2 streamline term in Mom_Eqs_New_NC ignores the DG
+C...  advection switches (ADCIRC_DG_ADVUPWIND, OBNOADV, FRONTNOADV), so
+C...  it is not supported with DG continuity.
+      IF ((NOLICA.EQ.2).AND.DG_CONT) THEN
+         CALL terminate(exit_code=ADCIRC_EXIT_FAILURE,
+     &                  message="NOLICA = 2 is not supported with DG "//
+     &                  "continuity (IM ending in 4-6).")
+      ENDIF
       DTDPHS = DTDP ! jgf51.14: Initialize; may be changed in hstart()
 
 C...
@@ -4295,10 +4360,15 @@ C...  WRITE NOUTGV,TOUTSGV,TOUTFGV,NTCYSGV,NTCYFGV,NSPOOLGV TO UNIT 16
 
 
 
-C...  COMPUTE PARAMETERS FOR TIME VARIABLE WEIR OUTPUT
-      IF(USE_TVW.AND.NOUT_TVW.NE.0)THEN
+C...  THE WEIR ELEVATION CHANGES, WHICH THE WEIR FLUX ROUTINES SET
+C...  WHENEVER TIME VARYING WEIRS ARE USED, WITH OR WITHOUT THEIR OUTPUT
+      IF(USE_TVW)THEN
         ALLOCATE(TVW(1:MNP))
         TVW(:) = 0D0
+      ENDIF
+
+C...  COMPUTE PARAMETERS FOR TIME VARIABLE WEIR OUTPUT
+      IF(USE_TVW.AND.NOUT_TVW.NE.0)THEN
         NTCYS_TVW=INT((TOUTS_TVW-STATIM)*(86400.D0/DTDP) + 0.5d0)
         NTCYF_TVW=INT((TOUTF_TVW-STATIM)*(86400.D0/DTDP) + 0.5d0)
         IF(NTCYF_TVW.GT.NT)NTCYF_TVW=NT
@@ -4689,8 +4759,7 @@ C - allocate arrays dealing with wind forcing
       endif
 
 C     write table of ADCIRC parameter sizes
-C tcm v51.09 added output for MNWPROH -- Number of Hot Start Writer Procs
-      WRITE(16,4010)MNPROC,MNWPROC,MNWPROH,MNE,MNP,MNei,MNOPE,MNETA,
+      WRITE(16,4010)MNPROC,MNWPROC,MNE,MNP,MNei,MNOPE,MNETA,
      & MNBOU,MNVEL,MNTIF,MNBFR,MNSTAE,MNSTAV,MNSTAC,MNSTAM,NWLAT,NWLON,
      & MNHARF,MNFFR
       IF(NWS.EQ.0) WRITE(16,4011)
@@ -4726,14 +4795,12 @@ C tcm v51.09 added output for MNWPROH -- Number of Hot Start Writer Procs
       IF(StatPartWetFix.EQV..TRUE.) WRITE(16,3184) !tcm v53.01.02
       WRITE(16,4108)
 C
-C tcm v51.09 added output for MNWPROH -- Number of Hot Start Writer Procs
  4010 FORMAT(' *****************************************************',/,
      &       ' *   Based on information extracted from the ADCIRC  *',/,
      &       ' *   UNIT 14 and 15 (grid and horiz run info) files  *',/,
      &       ' *   the following paramter values will be set:      *',/,
      &       ' *                                                   *',/,
      &       ' *       MNPROC = ',I5,1x,'     MWPROC = ',I5,7x,'   *',/,
-     &       ' *       MWPROH = ',I5,4x,'                          *',/,
      &       ' *       MNE = ',I8,1X,'     MNP  = ',I8,1X,'        *',/,
      &       ' *       MNEI = ',I7,2X,'                            *',/,
      &       ' *       MNOPE = ',I6,3X,'   MNETA = ',I6,3X,'       *',/,
@@ -4923,7 +4990,7 @@ c******************************************************************************
 c******************************************************************************
       SUBROUTINE RecomputeFDXEFDYEAtCondensedNodes()
 c******************************************************************************
-      USE SIZES
+      USE MOD_SIZES
       USE Mesh,ONLY : NE,NM,X,Y,FDXE,FDYE,AREAS
       USE NodalAttributes, ONLY : LoadCondensedNodes
       IMPLICIT NONE
@@ -5062,11 +5129,11 @@ C                                                                             *
 c******************************************************************************
 
       SUBROUTINE READ_INPUT_3D(StaTime,NT)
-      USE SIZES
+      USE MOD_SIZES
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
 C    kmd48.33bc - added the variables from Global
-      USE GLOBAL, ONLY: RES_BC_FLAG, BCSTATIM, RBCTIME1,
-     &                  RBCTIME2, SBCTIME1, SBCTIME2, TBCTIME1,
+      USE GLOBAL, ONLY: RES_BC_FLAG, BCSTATIM,
+     &                  SBCTIME1, SBCTIME2, TBCTIME1,
      &                  TBCTIME2, RBCTIMEINC, SBCTIMEINC,
      &                  TBCTIMEINC, SBCSTATIM, TBCSTATIM,
      &                  BCFLAG_LNM, BCFLAG_TEMP, TTBCSTATIM,
@@ -5081,6 +5148,7 @@ C    kmd48.33bc - added the variables from Global
       USE mod_terminate, ONLY : terminate, ADCIRC_EXIT_FAILURE
       USE GLOBAL_3DVS
       USE NodalAttributes, ONLY : Z0b_var
+      USE mod_baroclinic, ONLY : allocateLNMBoundaryConditions
 
       IMPLICIT NONE !jgf45.09 added
 C...  Declaration and definition of local variables used in this subroutine
@@ -5553,11 +5621,13 @@ C                 salinity and temperature forcings.
          WRITE(16,429) RES_BC_FLAG, BCFLAG_LNM, BCFLAG_TEMP
  429     FORMAT(/,5x,'RES_BC_FLAG = ',I3,5X,'BCFLAG_LNM = ',I3,5X,
      &    'BCFLAG_TEMP = ',I3)
+         CALL allocateLNMBoundaryConditions(MNETA)
          !
          !jgf51.52.35: Make sure the RES_BC_FLAG value matches the IDEN value.
          if (RES_BC_FLAG.ne.IDEN) then
             call terminate(exit_code=ADCIRC_EXIT_FAILURE,
-     &                     message="The value of RES_BC_FLAG must be the same as the value of IDEN.")
+     &                     message="The value of RES_BC_FLAG "//
+     &                     "must be the same as the value of IDEN.")
          endif
          !
          IF ((RES_BC_FLAG.LT.0)) THEN  ! Diagnostic
@@ -5587,47 +5657,70 @@ C                 salinity and temperature forcings.
      &                boundary conditions every', E9.2,
      &                'seconds')
                END IF
-            ELSE IF ((ABS(RES_BC_FLAG).EQ.3)) THEN
-               IF (NOPE.GT.0) THEN
-                  READ(15,*) RBCTIMEINC, TBCTIMEINC
-                  READ(15,*) BCSTATIM, TBCSTATIM
-                  WRITE(16,432) RBCTIMEINC, TBCTIMEINC
- 432              FORMAT(/,5X,'Read in elevation boundary conditions
+
+!Seun 260217: Rewrote RES_BC_FLAG=3/4 section to share parsing logic.
+            ELSE IF ((ABS(RES_BC_FLAG).EQ.3).OR.
+     &               (ABS(RES_BC_FLAG).EQ.4)) THEN
+
+               IF ((ABS(RES_BC_FLAG).EQ.3)) THEN
+                  IF (NOPE.GT.0) THEN
+                     READ(15,*) RBCTIMEINC, TBCTIMEINC
+                     READ(15,*) BCSTATIM, TBCSTATIM
+                     WRITE(16,432) RBCTIMEINC, TBCTIMEINC
+ 432                 FORMAT(/,5X,'Read in elevation boundary conditions
      &                every', E9.2 ,'seconds and temperature
      &                boundary conditions every', E9.2,
      &                'seconds')
-                  IF (BCFLAG_TEMP.NE.0) THEN
-                     READ(15,*) TTBCTIMEINC, TTBCSTATIM
-                     WRITE(16,434) TTBCTIMEINC
- 434                 FORMAT(/,5X,'Read in the top temperature
-     &                   boundary condition every', E9.2 ,'
-     &                   seconds.')
                   END IF
-               END IF
-            ELSE IF ((ABS(RES_BC_FLAG).EQ.4)) THEN
-               IF (NOPE.GT.0) THEN
-                  READ(15,*) RBCTIMEINC, SBCTIMEINC, TBCTIMEINC
-                  READ(15,*) BCSTATIM, SBCSTATIM, TBCSTATIM
-                  WRITE(16,433) RBCTIMEINC, SBCTIMEINC, TBCTIMEINC
- 433              FORMAT(/,5X,'Read in elevation boundary conditions
+               ELSE
+                  IF (NOPE.GT.0) THEN
+                     READ(15,*) RBCTIMEINC, SBCTIMEINC, TBCTIMEINC
+                     READ(15,*) BCSTATIM, SBCSTATIM, TBCSTATIM
+                     WRITE(16,433) RBCTIMEINC, SBCTIMEINC, TBCTIMEINC
+ 433                 FORMAT(/,5X,'Read in elevation boundary conditions
      &                every', E9.2 ,'seconds and salinity
      &                boundary conditions every', E9.2,
      &                'seconds and temperature boundary conditions
      &                every', E9.2, 'seconds')
-                  IF (BCFLAG_TEMP.NE.0) THEN
-                     READ(15,*) TTBCTIMEINC, TTBCSTATIM
-                     WRITE(16,434) TTBCTIMEINC
-                 END IF
+                  END IF
                END IF
+
+Casey 140701: Possible to use surface heat fluxes even without
+C             an open ocean boundary.
+!              IF (BCFLAG_TEMP.NE.0) THEN
+!                  READ(15,*) TTBCTIMEINC, TTBCSTATIM
+!                  WRITE(16,434) TTBCTIMEINC
+!434               FORMAT(/,5X,'Read in the top temperature
+!    &                    boundary condition every', E9.2 ,'
+!    &                    seconds.')
+!              END IF
+C              END IF
+
             ELSE
                WRITE(16,350)
                WRITE(16,*) 'RES_BC_FLAG = ',RES_BC_FLAG
                WRITE(16,9722)
- 9722         FORMAT(/,1X,'Your selection of RES_BC_FLAG (a UNIT 15 input ',
-     &        'parameter) is not an allowable value')
-               CALL terminate(exit_code=ADCIRC_EXIT_FAILURE, message="Invalid RES_BC_FLAG value read from fort.15 file.")
+ 9722         FORMAT(/,1X,'Your selection of RES_BC_FLAG (a UNIT 15 ',
+     &        'input parameter) is not an allowable value')
+               CALL terminate(exit_code=ADCIRC_EXIT_FAILURE,
+     &               message="Invalid RES_BC_FLAG value read from "//
+     &                       "fort.15 file.")
             END IF
          END IF
+
+Casey 140701: Possible to use surface heat fluxes even without
+C             an open ocean boundary.
+         IF ((ABS(RES_BC_FLAG).EQ.3).OR.
+     &       (ABS(RES_BC_FLAG).EQ.4)) THEN
+            IF (BCFLAG_TEMP.NE.0) THEN
+               READ(15,*) TTBCTIMEINC, TTBCSTATIM
+               WRITE(16,434) TTBCTIMEINC
+ 434           FORMAT(/,5X,'Read in the top temperature
+     &               boundary condition every', E9.2 ,'
+     &               seconds.')
+            END IF
+         END IF
+
       END IF
 
 C    kmd48.33bc - added distance information for the sponge layer.
@@ -6045,7 +6138,7 @@ C-----------------------------------------------------------------------
 
       SUBROUTINE kdtsearch(InputXCoordinate, InputYCoordinate,
      &     OutputElement, StationNumber, Description)
-      use sizes, only : MyProc
+      use mod_sizes, only : MyProc
       use global, only : NFOver, srchdp, tree,
      &   kdresults
       use mod_logging, only : DEBUG, screenMessage, allMessage,
@@ -6180,7 +6273,7 @@ C
 C-----------------------------------------------------------------------
       SUBROUTINE CoordinateToElement(InputXCoordinate, InputYCoordinate,
      &     OutputElement, StationNumber, Description)
-      USE SIZES, ONLY : MyProc
+      USE MOD_SIZES, ONLY : MyProc
       USE GLOBAL, ONLY: NFOver
       USE mod_logging, ONLY: screenMessage, allMessage, DEBUG,
      &   t_log_scope, init_log_scope, screenUnit, nscreen
@@ -6325,7 +6418,7 @@ C-----------------------------------------------------------------------
         USE GLOBAL, ONLY: SALTAMP, SALTPHA, NTIP, NTIF, DEG2RAD,
      &      tipotag, nodes_lg, np_global
         USE MESH, ONLY: NP, node_dict
-        USE SIZES, ONLY: INPUTDIR, GBLINPUTDIR, MYPROC
+        USE MOD_SIZES, ONLY: INPUTDIR, GBLINPUTDIR, MYPROC
         USE HASHTABLE, ONLY: find
         USE mod_terminate, ONLY: terminate, ADCIRC_EXIT_FAILURE
         USE mod_logging, ONLY: allMessage, ERROR

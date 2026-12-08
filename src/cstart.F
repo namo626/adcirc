@@ -32,11 +32,11 @@ C******************************************************************************
 C
       SUBROUTINE COLDSTART()
 C
-      USE SIZES
+      USE MOD_SIZES
       USE GLOBAL, only: DP1, DP2, eta1, qx2, qy2, tk, etas, eta2, ch1,
      &    en2, nddt, btime1, statim, btime2, btiminc, btime_end, qn1,
-     &    qn0, nffr, ftiminc, qnin1, enin1, qnin2, enin2, qtime1, nws,
-     &    qtime2, noute, noutv, noutc, noutge, noutgv, noutgc, nrs, qn2,
+     &    qn0, nffr, nws,
+     &    noute, noutv, noutc, noutge, noutgv, noutgc, nrs, qn2,
      &    noute, noutm, noutgw, metonly, rstime1, rstime2, rstiminc,
      &    rsnx1, rsny1, rsnx2, rsny2, ncice, cice1, cice2, cice_time1,
      &    cice_time2, cice_timinc, ctip, tip2, nscoue, nstae_g,
@@ -53,26 +53,24 @@ C
      &    ndsetsc, nspoolgc, nscougb, igbp, c3d, nstav_g, nstav,
      &    ntrspv, iicestp, nstam_g, nstam, cbaroclinic
       use mod_io, only: openFileForRead
-      use boundaries, only: csii, siii, nbv
-      use mesh, only: sfcx, sfcy, ycsfac, sfmx
-      use mod_normal_flow_boundary, only: rotate_normal_flux
+      use mod_flux_boundaries, only: initializeNormalFlowBoundary
       use mod_logging, only: t_log_scope, init_log_scope,
      &    allMessage, DEBUG, screenUnit, nscreen
       USE GLOBAL_3DVS, ONLY: I3DSD, I3DSV, I3DST, I3DGD, I3DGV, I3DGT
-      USE MESH, ONLY : NE, NP, X, Y, SLAM, SFEA, ICS, DP, NM, MJU, AID4,
+      USE MESH, ONLY : NE, NP, X, Y, SLAM, SFEA, DP, NM, MJU, AID4,
      &    agrid 
-      USE BOUNDARIES, ONLY : NETA, NFLUXF, NOPE, NVEL, LBCODEI, NPEBC
-      USE HARM
-      USE WETDRY, ONLY : initializeWettingAndDrying
+      USE BOUNDARIES, ONLY : NETA, NFLUXF, NOPE, NPEBC
+      USE MOD_HARMONIC_ANALYSIS
+      USE MOD_WETDRY, ONLY : initializeWettingAndDrying
       USE WIND, ONLY : coldStartMeteorologicalForcing, rsget
       USE GLOBAL_IO, only: header63, header64, header77, header73,
      &    header74, header93, header91, header61, header62, header71,
      &    header72, header81, writedomainheader, open_gbl_file, nddt2get
-      USE SUBDOMAIN, ONLY : subdomainOn, readFort015
+      USE MOD_SUBDOMAIN, ONLY : subdomainOn, readFort015
       USE mod_terminate, ONLY : terminate, ADCIRC_EXIT_FAILURE
       USE OWI_ICE, ONLY : NCICE1_INIT, NCICE1_GET  !tcm v49.64.01
 
-      USE RS2,ONLY : RS2INIT,RS2GET            ! sb added 09/xx/2006
+      USE MOD_RS2,ONLY : RS2INIT,RS2GET            ! sb added 09/xx/2006
       USE NODALATTRIBUTES, ONLY : outputTau0
       USE WRITE_OUTPUT, only : outputNodeCode, outputNOFF,
      &    initInundationOutput
@@ -88,7 +86,6 @@ C
       INTEGER NC1, NC2, NC3, NCELE
 
       REAL(8) :: HTOT
-      REAL(8) :: QNIN_TMP
 !kmd - Evan's updates for rivers above MSL
 !      REAL(8),ALLOCATABLE :: et_WSE(:)
       LOGICAL FOUND
@@ -229,31 +226,7 @@ C
          IF(NSCREEN.NE.0.AND.MYPROC.EQ.0) WRITE(ScreenUnit,1979)
          WRITE(16,1979)
  1979    FORMAT(/,1X,'NORMAL FLOW INFORMATION READ FROM UNIT 20',/)
-         OPEN(20,FILE=TRIM(INPUTDIR)//'/'//'fort.20')
-         READ(20,*) FTIMINC
-
-         QNIN1 = 0D0
-         QNIN2 = 0D0
-         DO J=1,NVEL
-            IF ((LBCODEI(J).EQ.2).OR.(LBCODEI(J).EQ.12).OR.(LBCODEI(J).EQ.22)) THEN
-               READ(20,*) QNIN_TMP
-               QNIN1(J) = rotate_normal_flux(ICS, J, QNIN_TMP)
-            ELSEIF (LBCODEI(J).EQ.32) THEN
-               READ(20,*) QNIN_TMP,ENIN1(J)
-               QNIN1(J) = rotate_normal_flux(ICS, J, QNIN_TMP)
-            ENDIF
-         END DO
-         DO J=1,NVEL
-            IF ((LBCODEI(J).EQ.2).OR.(LBCODEI(J).EQ.12).OR.(LBCODEI(J).EQ.22)) THEN
-               READ(20,*) QNIN_TMP
-               QNIN2(J) = rotate_normal_flux(ICS, J, QNIN_TMP)
-            ELSEIF (LBCODEI(J).EQ.32) THEN
-               READ(20,*) QNIN_TMP,ENIN2(J)
-               QNIN2(J) = rotate_normal_flux(ICS, J, QNIN_TMP)
-            ENDIF
-         END DO
-         QTIME1 = STATIM*86400.D0
-         QTIME2 = QTIME1 + FTIMINC
+         CALL initializeNormalFlowBoundary()
       ENDIF
 
 C...INPUT METEOROLOGICAL INFORMATION FROM UNIT 22 OR UNIT 200 SERIES
@@ -720,24 +693,25 @@ C                                                                             *
 c******************************************************************************
 
       SUBROUTINE COLDSTART_3D()
-      USE SIZES, ONLY : WRITE_LOCAL_FILES, MNPROC, GLOBALDIR
+      USE MOD_SIZES, ONLY : WRITE_LOCAL_FILES, MNPROC, GLOBALDIR
       USE WRITE_OUTPUT, ONLY : initOutput3D
       USE GLOBAL_3DVS
-      USE GLOBAL, ONLY : BCFLAG_TEMP, RES_BC_FLAG, BCFLAG_LNM,
-     &                   RBCTIME1, BCSTATIM, RBCTIME2,
-     &                   RBCTIMEINC, SBCTIME1,
+      USE GLOBAL, ONLY : BCFLAG_TEMP, RES_BC_FLAG,
+     &                   SBCTIME1,
      &                   SBCTIME2, SBCSTATIM, TTBCTIME1,
      &                   TTBCTIME2, TBCSTATIM, SBCTIMEINC,
      &                   TBCTIMEINC, TTBCTIMEINC, TTBCSTATIM,
      &                   TBCTIME1, TBCTIME2, q_heat1, q_heat2,
-     &                   LNM_BC, LNM_BC1, LNM_BC2, RIVBCTIMINC,
+     &                   RIVBCTIMINC,
      &                   RIVBCTIME1, RIVBCTIME2,
      &                   RIVBCSTATIM, NP_G
       USE mod_logging, ONLY : t_log_scope, init_log_scope, allMessage, DEBUG
       USE MESH, ONLY : NP, AGRID
-      USE BOUNDARIES, ONLY : NETA, NOPE, NBD,
+      USE BOUNDARIES, ONLY : NETA, NOPE,
      &  totalbcrivernodes, bndbcriver
       USE mod_terminate, ONLY : terminate, ADCIRC_EXIT_FAILURE
+      USE mod_baroclinic, ONLY : initializeLNMBoundaryConditions,
+     &   initializeDiagnosticLNMBoundaryConditions
       IMPLICIT NONE
 
       INTEGER :: IRType
@@ -751,7 +725,6 @@ ckmd  additional variable for baroclinic boundary conditions
       CHARACTER(80) :: CDUM80
       INTEGER :: NumofBCNodes
       INTEGER :: NOD, J, NumofNodes, K
-      INTEGER :: IINDX
       REAL(8), ALLOCATABLE :: TMP(:,:)
 C
       LOG_SCOPE_TRACED("coldstart_3D", CSTART_TRACING)
@@ -834,28 +807,7 @@ C...  and baroclinic.
 
       IF ((CBAROCLINIC).AND.(IDEN.GE.1)) THEN
          IF ((ABS(RES_BC_FLAG).GE.1).AND.(NOPE.GT.0)) THEN
-           IF (BCFLAG_LNM.EQ.1) THEN
-             OPEN(35,FILE=TRIM(INPUTDIR)//'/'//'fort.35')
-             RBCTIME1=BCSTATIM*86400.d0
-             RBCTIME2=RBCTIME1+RBCTIMEINC
-             READ(35,'(A)') CDUM80
-             DO NumofBCNodes=1,NETA
-                READ(35,*) NOD,LNM_BC1(NumofBCNodes)
-             END DO
-             READ(35,'(A)') CDUM80
-             DO NumofBCNodes=1,NETA
-                READ(35,*) NOD,LNM_BC2(NumofBCNodes)
-             END DO
-           ELSE IF (BCFLAG_LNM.EQ.2) THEN
-             ! to be added later but currently information
-             ! is taken in two ways from the HYCOM results
-           ELSE IF (BCFLAG_LNM.EQ.3) THEN
-             DO NumofBCNodes=1,NETA
-                IINDX=NBD(NumofBCNodes)
-                LNM_BC1(NumofBCNodes)=ETA2(IINDX)
-                LNM_BC2(NumofBCNodes)=LNM_BC1(NumofBCNodes)
-             END DO
-           END IF
+           CALL initializeLNMBoundaryConditions()
          END IF
          IF ((ABS(RES_BC_FLAG).EQ.2).OR.(ABS(RES_BC_FLAG).EQ.4)) THEN
            IF (NOPE.GT.0) THEN
@@ -939,26 +891,16 @@ C...  and baroclinic.
          END IF ! end if for temperature boundary and heat flux
       ELSE IF ((CBAROCLINIC).AND.(IDEN.LE.-1)) THEN
          IF ((RES_BC_FLAG.LT.0).AND.(NOPE.GT.0)) THEN
-          IF (BCFLAG_LNM.EQ.1) THEN
-            OPEN(35,FILE=TRIM(INPUTDIR)//'/'//'fort.35')
-            READ(35,'(A)') CDUM80
-            DO NumofBCNodes=1,NETA
-                READ(35,*) NOD,LNM_BC(NumofBCNodes)
-            END DO
-          ELSE IF (BCFLAG_LNM.EQ.2) THEN
-            ! add later
-          ELSE IF (BCFLAG_LNM.EQ.3) THEN
-            DO NumofBCNodes=1,NETA
-               IINDX=NBD(NumofBCNodes)
-               LNM_BC(NumofBCNodes)=ETA2(IINDX)
-            END DO
-          END IF
+          CALL initializeDiagnosticLNMBoundaryConditions()
          END IF
       END IF
 
 C kmd - River information for boundary conditions in baroclinic simulation
-      IF (BndBCRiver) THEN
-        OPEN(39,FILE=TRIM(INPUTDIR)//'/'//'fort.39')
+!Seun 251227: Read fort.39 only for IDEN=2/3/4 (prognostic river T/S BCs)
+      IF (BndBCRiver .AND. (IDEN.EQ.2 .OR. IDEN.EQ.3 .OR.
+     &    IDEN.EQ.4)) THEN
+        OPEN(39,FILE=TRIM(INPUTDIR)//'/'//'fort.39',
+     &       STATUS='OLD',ACTION='READ')
         READ(39,*) RIVBCTIMINC, RIVBCSTATIM
         RIVBCTIME1=RIVBCSTATIM*86400.d0
         RIVBCTIME2=RIVBCTIME1+RIVBCTIMINC
@@ -1103,7 +1045,7 @@ C     the hotstart wet/dry state and water surface elevation ends up
 C     overwriting the values computed here. 
 C----------------------------------------------------------------------
       subroutine setColdWetDryStateAndWaterSurfaceElevation()
-      use sizes, only : inputdir
+      use mod_sizes, only : inputdir
       use mod_terminate, only : terminate, ADCIRC_EXIT_FAILURE
       use mesh, only : dp, np, mju, ne, nm
       use boundaries, only : nvel, lbcodei, nbv
@@ -1116,7 +1058,7 @@ C----------------------------------------------------------------------
      &   BFCdlLimit, fric, fgamma, ftheta, manningsn, hbreak,
      &   loadManningsN, iflinbf, ifnlbf, ifhybf
 !JLW: adding subgrid
-      use subgrid, only: level0, readsubgridlookup
+      use subgrid, only: subgrid_level0, readsubgridlookup
      &                   , getvertlookup
      &                   , initVar
      &                   , gridDepthVertETA2
@@ -1192,7 +1134,7 @@ C----------------------------------------------------------------------
       END DO
 
 !JLW: adding subgrid lookup table read in
-      IF(level0.EQV..true.)THEN
+      IF(subgrid_level0.EQV..true.)THEN
 #ifdef ADCNETCDF
          ! Set all nodes to wet by default.
          nnodecode(:)=1

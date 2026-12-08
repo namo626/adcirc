@@ -1,6 +1,6 @@
 
 module dg_integration
-   use sizes, only: MNE, myproc
+   use mod_sizes, only: MNE, myproc
    use NodalAttributes, only: GeoidOffset, LoadGeoidOffset
    use global, only: noff, nodecode, uu1, vv1, qtime1, uu2, vv2, dtdp, nodes_lg
    use mesh, only: NM
@@ -78,7 +78,7 @@ contains
                         DRAMP, NFFR, NBFR, FTIMINC, QNIN1, QNIN2, &
                         ESBIN1, ESBIN2, ETA2, ETA1, noff, nodecode, uu1, vv1
 #endif
-      use SIZES, only: MNE, mnp
+      use mod_sizes, only: MNE, mnp
       use DG, only : ze, rhs_ze
       use BOUNDARIES, only: NVEL, LBCODEI, NFLUXF, NOPE, NETA, NBD
       use GWCE, only: ETIME1, ETIME2, ETIMINC
@@ -468,7 +468,7 @@ contains
       !! This is what totalAreaCalc/wetdry.F do for the GWCE path. With
       !! ADCIRC_DG_AREACHECK=1, first log how far the old values were off.
       use mesh, only: TotalArea, MJU, areas, NE
-      use sizes, only: mnp
+      use mod_sizes, only: mnp
 #ifdef CMPI
       use messenger, only: updateR
       use global, only: dumy1, dumy2
@@ -534,7 +534,7 @@ contains
 
    subroutine FLOW_EDGE_HYDRO(irk, timedg)
 
-      use sizes, only: mnffr
+      use mod_sizes, only: mnffr
       use mesh, only: areas
       use global, only: nffr, fper, famig, fface, fff
 
@@ -981,7 +981,7 @@ contains
 
             use GLOBAL, only: dtdp, eta2, uu1, vv1
             use mesh, only : NM
-            use sizes, only: MNE
+            use mod_sizes, only: MNE
             use dg_precipitation, only: elem_rain
 
             implicit none
@@ -1218,7 +1218,7 @@ contains
 
             use GLOBAL, only: etamax, eta2, h0
             use MESH, only: NM, AREAS, dp
-            use sizes, only: MNP
+            use mod_sizes, only: MNP
             use dg, only : el_count, eletab, ze, hb
 
             integer ::   kk, i, n1, n2, n3, no_nbors, nbor_el, k, j
@@ -1280,7 +1280,7 @@ contains
 
             use global, only: UU2, VV2, nodecode
             use mesh, only: NM
-            use sizes, only: MNE
+            use mod_sizes, only: MNE
             implicit none
 
             integer :: N1, N2, N3, J
@@ -1533,7 +1533,7 @@ contains
             use global, only: NOFF, nodecode, uu1, vv1
             use global, only: H0
             use mesh, only: NM, DP
-            use sizes, only: MNE
+            use mod_sizes, only: MNE
 
             implicit none
 
@@ -1573,7 +1573,7 @@ contains
             use global, only: NOFF, nodecode, uu1, vv1
             use global, only: H0
             use mesh, only: NM, DP
-            use sizes, only: MNE
+            use mod_sizes, only: MNE
             use DG, only : ze
 
             implicit none
@@ -1675,7 +1675,7 @@ contains
 !! Loop through elements and check if the depth at any AREA
 !! quadrature point is negative, in which case stop the program.
 
-            use sizes, only: MNE
+            use mod_sizes, only: MNE
             implicit none
 
             integer, intent(in) :: it, irk
@@ -1928,7 +1928,7 @@ contains
          subroutine SLOPELIMITER(IRK)
 
             use DG, only: ze, el_count, eletab
-            use sizes, only: MNP, MNEI, MNE
+            use mod_sizes, only: MNP, MNEI, MNE
 
 #ifdef CMPI
             use MESSENGER, only: updateR
