@@ -750,6 +750,7 @@ contains
 
             use mesh, only: AREAS, dp, NM
             use DG, only : ze, wdflg
+            use global, only : IMAP_EL_LG, NODES_LG
             implicit none
 
             integer, intent(in) :: IRK
@@ -858,16 +859,25 @@ contains
                          .or. (1.01d0*F_HAT*XLEN(GED)*DTDP*(-1.d0) >= &
                                MASS_EL_EX)) then
 #if 1
+                       print '(a,i6,a,es14.6,a,i9)', 'ERROR: Mass violation on proc ', MYPROC, &
+                          '  t=', QTIME1, '  local edge ', ged
 #ifdef CMPI
-                       write (*, *) 'PROC ', MYPROC, ' IS ABORTING DUE TO MASS VIOLATION'
+                       print '(a,2i10,a,2i10)', '  el_in/el_ex (local)', el_in, el_ex, &
+                          '  (global)', abs(IMAP_EL_LG(el_in)), abs(IMAP_EL_LG(el_ex))
+                       print '(a,2i10)', '  edge nodes (global)', abs(NODES_LG(N1)), abs(NODES_LG(N2))
+#else
+                       print '(a,2i10,a,2i10)', '  el_in/el_ex', el_in, el_ex, '  edge nodes', N1, N2
+#endif
+                       print '(a,2i2,a,2es12.4,a,es12.4,a,i2)', '  wdflg', wdflg(el_in), wdflg(el_ex), &
+                          '  mass', MASS_EL_IN, MASS_EL_EX, '  F_hat*len*dt', F_HAT*XLEN(GED)*DTDP, '  gp', I
+                       print '(a,3f12.5,a,3es12.4)', '  ze_in/ze_ex/hb at gp', ZE_IN, ZE_EX, HB_IN, &
+                          '  u,v,|e|', U_EDGE, V_EDGE, XLEN(GED)
+                       print '(a,2es12.4,a,2f12.5)', '  areas in/ex', AREAS(EL_IN), AREAS(EL_EX), &
+                          '  mean H in/ex', ZE(1, EL_IN, IRK) + HB(1, EL_IN, 1), ZE(1, EL_EX, IRK) + HB(1, EL_EX, 1)
+                       flush (6)
+#ifdef CMPI
                        call MPI_ABORT(MPI_COMM_WORLD, MYPROC)
 #else
-                       print *, 'ERROR: Mass violation at global edge ', ged
-                       print '(a,2i9,a,2i2,a,2es12.4,a,es12.4,a,i2)', '  el_in/el_ex', el_in, el_ex, &
-                          '  wdflg', wdflg(el_in), wdflg(el_ex), '  mass', MASS_EL_IN, MASS_EL_EX, &
-                          '  F_hat*len*dt', F_HAT*XLEN(GED)*DTDP, '  gp', I
-                       print '(a,3f12.5,a,3f12.5)', '  ze_in/ze_ex/hb at gp', ZE_IN, ZE_EX, HB_IN, &
-                          '  u,v,|e|', U_EDGE, V_EDGE, XLEN(GED)
                        stop
 #endif
 #else
