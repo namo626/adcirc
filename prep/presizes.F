@@ -992,7 +992,9 @@ c        C3DDSS = .TRUE.
                 ! Setting Baroclinic true 
                 CBaroclinic = .TRUE.
             ENDIF
-            IF (imdig6 >= 4) THEN
+            ! Must match read_input.F: DG continuity only for digit 6 =
+            ! 4, 5, 6 (7, 8 are baroclinic GWCE).
+            IF ((imdig6 >= 4) .AND. (imdig6 <= 6)) THEN
                DG_CONT = .TRUE.
             ENDIF
          ELSEIF ((IM.GE.611111).AND.(IM.LE.634322)) THEN
