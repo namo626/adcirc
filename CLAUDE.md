@@ -159,7 +159,10 @@ python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4
   fixes it. `off` restores the central term; `all` upwinds every node but is
   too diffusive.
 - `ADCIRC_DG_TRACENODE=N` prints per-step momentum terms for one node. It is
-  the quickest way to diagnose a local velocity blow-up.
+  the quickest way to diagnose a local velocity blow-up. Under MPI, N is the
+  full-domain node number and only its resident rank prints.
+  `ADCIRC_DG_TRACESTART=t` (model seconds) delays tracing, because a trace
+  from step 1 of a long run is gigabytes.
 - Slope limiter: front elements (a vertex belongs to both wet and dry elements)
   that the limiter would nearly flatten keep their unlimited slope
   (`lim_noflat_tol` in `dg.F90`, default 0.1). Flattening them removes the

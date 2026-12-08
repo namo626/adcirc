@@ -25,6 +25,10 @@ module dg_integration
    real(sz) :: etratio, rampdg
    real(8) :: dg_time = 0.d0
       !! Model time (s) of the current DG step, for diagnostics
+   integer :: trace_target = 0
+      !! Local trace node; trace_node is set to it once dg_time >= trace_start
+   real(8) :: trace_start = -huge(1.d0)
+      !! ADCIRC_DG_TRACESTART: model time (s) at which tracing begins
 
    ! Mass-balance diagnostic, enabled at run time with ADCIRC_DG_MASSCHECK=1.
    ! Forward Euler (NRK=1) only. Writes dg_mass_balance.txt (rank 0 under MPI;
@@ -137,6 +141,10 @@ contains
                   ' is resident on proc', MYPROC, ' as local node', trace_node
             end if
 #endif
+            call get_environment_variable('ADCIRC_DG_TRACESTART', v, status=st)
+            if (st == 0) read (v, *) trace_start
+            trace_target = trace_node
+            trace_node = 0
             call get_environment_variable('ADCIRC_DG_FRONTNOADV', v, status=st)
             front_noadv = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_LIMSKIPFRONT', v, status=st)
@@ -181,6 +189,7 @@ contains
             end if
          end block
       end if
+      if (trace_target > 0 .and. dg_time >= trace_start) trace_node = trace_target
 
       TIME_A = real(IT, 8)*DTDP + STATIM*86400.d0
 
