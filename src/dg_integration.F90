@@ -2,7 +2,7 @@
 module dg_integration
    use sizes, only: MNE, myproc
    use NodalAttributes, only: GeoidOffset, LoadGeoidOffset
-   use global, only: noff, nodecode, uu1, vv1, qtime1, uu2, vv2, dtdp
+   use global, only: noff, nodecode, uu1, vv1, qtime1, uu2, vv2, dtdp, nodes_lg
    use mesh, only: NM
    use DG, only: ZE, RHS_ZE, NEDSD, NEDEL, ATVD, BTVD, DTVD, NEEDN, QNPH_DG, QNAM_DG, &
                  NFEDN, WDFLG, COSNX, SINNX, XLEN, MAX_BOA_DT, neled, hb, nedno, u_modal, &
@@ -23,6 +23,8 @@ module dg_integration
    private
    integer, parameter :: sz = 8
    real(sz) :: etratio, rampdg
+   real(8) :: dg_time = 0.d0
+      !! Model time (s) of the current DG step, for diagnostics
 
    ! Mass-balance diagnostic, enabled at run time with ADCIRC_DG_MASSCHECK=1.
    ! Forward Euler (NRK=1) only. Writes dg_mass_balance.txt (rank 0 under MPI;
@@ -92,6 +94,7 @@ contains
       integer :: I, J, K, KK, NBDI, IRK
       real(SZ) :: ARK, BRK, time_a, timedg, qtratio
 
+      dg_time = timeh
       if (it == 1) then
          call prep_DG()
          call mass_check_init()
@@ -121,6 +124,19 @@ contains
             end if
             call get_environment_variable('ADCIRC_DG_TRACENODE', v, status=st)
             if (st == 0) read (v, *) trace_node
+#ifdef CMPI
+            ! Under MPI the trace node is a global (full-domain) node number.
+            ! Only the rank on which it is resident traces it, using its local number.
+            if (trace_node > 0) then
+               k = trace_node
+               trace_node = 0
+               do i = 1, size(NODES_LG)
+                  if (NODES_LG(i) == k) trace_node = i
+               end do
+               if (trace_node > 0) write (*, '(a,i9,a,i6,a,i8)') ' TRACE global node', k, &
+                  ' is resident on proc', MYPROC, ' as local node', trace_node
+            end if
+#endif
             call get_environment_variable('ADCIRC_DG_FRONTNOADV', v, status=st)
             front_noadv = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_LIMSKIPFRONT', v, status=st)
@@ -860,7 +876,7 @@ contains
                                MASS_EL_EX)) then
 #if 1
                        print '(a,i6,a,es14.6,a,i9)', 'ERROR: Mass violation on proc ', MYPROC, &
-                          '  t=', QTIME1, '  local edge ', ged
+                          '  t=', dg_time, '  local edge ', ged
 #ifdef CMPI
                        print '(a,2i10,a,2i10)', '  el_in/el_ex (local)', el_in, el_ex, &
                           '  (global)', abs(IMAP_EL_LG(el_in)), abs(IMAP_EL_LG(el_ex))
