@@ -196,3 +196,12 @@ python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4
   cliff/plateau reproducer with tide plus rotating wind). Manning friction also
   uses `H**(1/3)`. The floor only acts at nodes already flagged dry, so the
   standard cases are bitwise unchanged.
+- Hot start: ADCIRC's `fort.67/68` holds nodal `ETA2` (a wet-area average) and
+  `NOFF`, but not the discontinuous DG elevation, and `NOFF` is hysteretic
+  (wet stays wet until `positive_depth` dries it), so neither can be rebuilt.
+  `write_dg_hotstart` saves `ZE(:,:,1)` and `NOFF` to `dg.67/68` in the run
+  directory just before `writeHotstart`; on a hot start `read_dg_hotstart`
+  restores them right after `PREP_DG`, which now runs on the first DG step
+  instead of `IT == 1`. Restarts are bitwise identical to uninterrupted runs
+  (`tests/dgcg/run_hotstart.sh`). Hot starts from GWCE runs and ASCII hot
+  starts (`IHOT=17`) are refused.

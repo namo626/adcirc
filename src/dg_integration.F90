@@ -47,6 +47,9 @@ module dg_integration
    ! edges interior to the wet region: edges with a dry neighbour are skipped.
    ! ADCIRC_DG_JUMPALL=1 restores the original behaviour (all interior edges).
    logical :: jump_skip_dry = .true.
+   ! PREP_DG has run. Set on the first call of DG_HYDRO_TIMESTEP, which is
+   ! IT = 1 after a cold start and IT = ITHS+1 after a hot start.
+   logical :: dg_started = .false.
 
    ! Lumped momentum area. With DG_CONT, wetdry.F (which normally updates TotalArea
    ! and MJU) is bypassed, so momentum_area recomputes both every step from NOFF,
@@ -61,7 +64,21 @@ module dg_integration
    logical :: ocean_check_on = .false.
    integer :: ocean_unit
 
-   public :: DG_HYDRO_TIMESTEP
+   ! DG hot start file dg.67/dg.68, written with ADCIRC's fort.67/fort.68 (same
+   ! 67/68 alternation) to GLOBALDIR, the run directory, also under MPI (where
+   ! ADCIRC puts the binary fulldomain fort.6x in PE0000/). It is read from
+   ! GBLINPUTDIR or else GLOBALDIR, whatever the hot start format. ADCIRC's hot start holds nodal ETA2,
+   ! which is a wet-area average and cannot reproduce the discontinuous DG
+   ! elevation, so the modal coefficients ZE(:,:,1) are saved here. NOFF (the
+   ! elemental wet/dry flag, hysteretic: a wet element stays wet until
+   ! positive_depth dries it) is also in fort.67/68 but is repeated so the file
+   ! is self-contained. Fulldomain, element order of fort.14:
+   !   character(8) 'DGHOT001'; integer NE_G, DOFH, IT; real(8) TimeLoc
+   !   real(8) ZE(1:DOFH, 1:NE_G); integer NOFF(1:NE_G)
+   ! (access='stream', form='unformatted').
+   character(len=8), parameter :: dg_hot_magic = 'DGHOT001'
+
+   public :: DG_HYDRO_TIMESTEP, write_dg_hotstart
 contains
 
    subroutine DG_HYDRO_TIMESTEP(IT, timeh)
@@ -79,6 +96,7 @@ contains
                         ESBIN1, ESBIN2, ETA2, ETA1, noff, nodecode, uu1, vv1
 #endif
       use mod_sizes, only: MNE, mnp
+      use global, only: IHOT
       use DG, only : ze, rhs_ze
       use BOUNDARIES, only: NVEL, LBCODEI, NFLUXF, NOPE, NETA, NBD
       use GWCE, only: ETIME1, ETIME2, ETIMINC
@@ -97,10 +115,16 @@ contains
       integer :: timestepper, NQEDS
       integer :: I, J, K, KK, NBDI, IRK
       real(SZ) :: ARK, BRK, time_a, timedg, qtratio
+      integer, allocatable :: noff_hs(:)
 
       dg_time = timeh
-      if (it == 1) then
+      if (.not. dg_started) then
+         dg_started = .true.
+         ! PREP_DG overwrites NOFF with its cold-start wet/dry flags; keep
+         ! the fort.6x values to cross-check the DG hot start file.
+         if (IHOT /= 0) noff_hs = NOFF
          call prep_DG()
+         if (IHOT /= 0) call read_dg_hotstart(noff_hs)
          call mass_check_init()
          block
             character(len=8) :: v
@@ -529,6 +553,174 @@ contains
       call updateR(TotalArea, dumy1, dumy2, 1)
 #endif
    end subroutine momentum_area
+
+
+   function dg_hotstart_name(lun, it) result(fname)
+      !! Name to write: dg.67 / dg.68, or dg.68_<IT> for the time-stamped
+      !! NHSTAR = -1 files (rename it to dg.68 with fort.68_<IT> to restart)
+      use global, only: NHSTAR
+      integer, intent(in) :: lun, it
+      character(len=32) :: fname
+      if (NHSTAR == -1) then
+         write (fname, '(a,i9.9)') 'dg.68_', it
+      else
+         write (fname, '(a,i2)') 'dg.', lun
+      end if
+   end function dg_hotstart_name
+
+   subroutine write_dg_hotstart(lun, it, timeloc)
+      !! Write ZE(:,:,1) and NOFF for an exact DG hot start. Call it before
+      !! writeHotstart with the unit that writeHotstart is about to use.
+      !! Under MPI each element is filled by its resident rank only and the
+      !! fulldomain arrays are summed onto rank 0, which is exact.
+      use mod_sizes, only: GLOBALDIR
+#ifdef CMPI
+      use global, only: IMAP_EL_LG, NE_G, comm
+      use messenger_elem, only: RESELEM
+      use mpi_f08, only: MPI_Reduce, MPI_IN_PLACE, MPI_DOUBLE_PRECISION, &
+                         MPI_INTEGER, MPI_SUM
+#endif
+      implicit none
+      integer, intent(in) :: lun, it
+      real(8), intent(in) :: timeloc
+      real(8), allocatable :: zg(:, :)
+      integer, allocatable :: ng(:)
+      real(8) :: rdum(1)
+      integer :: idum(1)
+      integer :: nglob, j, g, u
+#ifdef CMPI
+      integer :: ierr
+#endif
+      ! No DG state yet (e.g. METONLY skips the DG step). dg_started is the
+      ! same on every rank, so returning here is collective-safe.
+      if (.not. dg_started) return
+#ifdef CMPI
+      nglob = NE_G
+#else
+      nglob = MNE
+#endif
+      allocate (zg(DOFH, nglob), ng(nglob))
+      zg = 0.d0
+      ng = 0
+      do j = 1, MNE
+#ifdef CMPI
+         if (.not. RESELEM(j)) cycle
+         g = abs(IMAP_EL_LG(j))
+#else
+         g = j
+#endif
+         zg(:, g) = ZE(1:DOFH, j, 1)
+         ng(g) = NOFF(j)
+      end do
+#ifdef CMPI
+      if (myproc == 0) then
+         call MPI_Reduce(MPI_IN_PLACE, zg, size(zg), MPI_DOUBLE_PRECISION, MPI_SUM, 0, comm, ierr)
+         call MPI_Reduce(MPI_IN_PLACE, ng, nglob, MPI_INTEGER, MPI_SUM, 0, comm, ierr)
+      else
+         call MPI_Reduce(zg, rdum, size(zg), MPI_DOUBLE_PRECISION, MPI_SUM, 0, comm, ierr)
+         call MPI_Reduce(ng, idum, nglob, MPI_INTEGER, MPI_SUM, 0, comm, ierr)
+      end if
+#endif
+      if (myproc == 0) then
+         open (newunit=u, file=trim(GLOBALDIR)//'/'//trim(dg_hotstart_name(lun, it)), &
+               access='stream', form='unformatted', status='replace', action='write')
+         write (u) dg_hot_magic, nglob, DOFH, it, timeloc
+         write (u) zg
+         write (u) ng
+         close (u)
+         write (*, '(a,a,a,i0)') ' INFO: wrote DG hot start file ', &
+            trim(dg_hotstart_name(lun, it)), ' at IT = ', it
+      end if
+   end subroutine write_dg_hotstart
+
+   subroutine read_dg_hotstart(noff_hs)
+      !! Restore ZE(:,:,1), NOFF and WDFLG from dg.67/dg.68 (matching IHOT).
+      !! Called once, right after PREP_DG, on a hot start; PREP_DG's
+      !! cold-start wet/dry initialisation is overwritten here.
+      !! Looks for dg.<IHOT mod 100> in GBLINPUTDIR, then GLOBALDIR.
+      use mod_sizes, only: GBLINPUTDIR, GLOBALDIR
+      use global, only: IHOT, ITHS
+      use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
+#ifdef CMPI
+      use global, only: IMAP_EL_LG, NE_G
+#endif
+      implicit none
+      integer, intent(in) :: noff_hs(:)
+      !! NOFF as read from fort.6x (before PREP_DG reset it)
+      character(len=1024) :: path, msg
+      character(len=32) :: fname
+      character(len=8) :: magic
+      real(8), allocatable :: zg(:, :)
+      integer, allocatable :: ng(:)
+      real(8) :: thot
+      integer :: nglob, n, d, ithot, j, g, u, ios, nmis
+      logical :: found
+
+#ifdef CMPI
+      nglob = NE_G
+#else
+      nglob = MNE
+#endif
+      if (mod(IHOT, 100) /= 67 .and. mod(IHOT, 100) /= 68) then
+         write (msg, '(a,i0,a)') 'DG hot start: IHOT = ', IHOT, ' is not supported; use '// &
+            '67/68 (binary) or 367/368/567/568 (NetCDF)'
+         call terminate(exit_code=ADCIRC_EXIT_FAILURE, message=trim(msg))
+      end if
+      write (fname, '(a,i2)') 'dg.', mod(IHOT, 100)
+      path = trim(GBLINPUTDIR)//'/'//trim(fname)
+      inquire (file=trim(path), exist=found)
+      if (.not. found) then
+         path = trim(GLOBALDIR)//'/'//trim(fname)
+         inquire (file=trim(path), exist=found)
+      end if
+      if (.not. found) then
+         call terminate(exit_code=ADCIRC_EXIT_FAILURE, message= &
+                        'DG hot start: '//trim(fname)//' not found in '//trim(GBLINPUTDIR)// &
+                        ' or '//trim(GLOBALDIR)//'. A DG run can only be hot started from a '// &
+                        'hot start written by a DG run (fort.6x together with its dg.6x).')
+      end if
+      open (newunit=u, file=trim(path), access='stream', form='unformatted', &
+            status='old', action='read', iostat=ios)
+      if (ios == 0) read (u, iostat=ios) magic, n, d, ithot, thot
+      if (ios /= 0 .or. magic /= dg_hot_magic) then
+         call terminate(exit_code=ADCIRC_EXIT_FAILURE, message= &
+                        'DG hot start: cannot read the header of '//trim(path))
+      end if
+      if (n /= nglob .or. d /= DOFH .or. ithot /= ITHS) then
+         write (msg, '(a,3(a,i0,a,i0))') 'DG hot start: '//trim(path)//' does not match: ', &
+            'elements ', n, ' vs ', nglob, ', dofs ', d, ' vs ', DOFH, &
+            ', IT ', ithot, ' vs fort.6x ', ITHS
+         call terminate(exit_code=ADCIRC_EXIT_FAILURE, message=trim(msg))
+      end if
+      allocate (zg(d, n), ng(n))
+      read (u, iostat=ios) zg
+      if (ios == 0) read (u, iostat=ios) ng
+      close (u)
+      if (ios /= 0) then
+         call terminate(exit_code=ADCIRC_EXIT_FAILURE, message= &
+                        'DG hot start: '//trim(path)//' is truncated')
+      end if
+
+      nmis = 0
+      do j = 1, MNE
+#ifdef CMPI
+         g = abs(IMAP_EL_LG(j))
+#else
+         g = j
+#endif
+         ZE(1:DOFH, j, 1) = zg(:, g)
+         if (noff_hs(j) /= ng(g)) nmis = nmis + 1
+         NOFF(j) = ng(g)
+      end do
+      WDFLG = NOFF
+      call modal_to_nodal(ze(:, :, 1), ze_nodal(:, :, 2))
+      call modal_to_nodal(ze(:, :, 1), ze_nodal(:, :, 1))
+
+      if (myproc == 0) write (*, '(a,a,a,i0)') ' INFO: DG hot start from ', &
+         trim(path), ' at IT = ', ithot
+      if (nmis > 0) write (*, '(a,i0,a,i0,a)') ' WARNING: DG hot start: NOFF differs from fort.6x on ', &
+         nmis, ' elements (proc ', myproc, '); using the DG file'
+   end subroutine read_dg_hotstart
 
    
 

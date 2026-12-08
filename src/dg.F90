@@ -871,18 +871,8 @@ CONTAINS
                        + 1.D0/3.D0*Y(N3)
          ydubo(3, J) = -0.5D0*Y(N1) + 0.5D0*Y(N2)
 
-         ! namo - if hotstart from adcirc
-
-         if (IHOT /= 0) then
-
-            ZE(1, J, 1) = 1.D0/3.D0*(ETA2(N1) + ETA2(N2) + ETA2(N3))
-            ZE(2, J, 1) = -1.D0/6.D0*(ETA2(N1) + ETA2(N2)) + 1.D0/3.D0*ETA2(N3)
-            ZE(3, J, 1) = -0.5D0*ETA2(N1) + 0.5D0*ETA2(N2)
-
-            do I = 1, 3
-               col = ze(i, j, 1) + hbo(i, j, 1)
-            end do
-         end if
+         ! Hot start: ZE (and NOFF) are restored from dg.67/dg.68 by
+         ! read_dg_hotstart (dg_integration.F90) after PREP_DG returns.
       END DO
 
       if (LoadManningsN) then
@@ -1834,11 +1824,8 @@ CONTAINS
          END IF
       END IF
       !--
-      ! 2/1/24 - Hot starting Only works when everything is wet
-      ! ETA2, UU2, and VV2 have been read from a hotstart file
-      ! after the call to HOTSTART() in adcirc.F
-      !H2 = eta2 + dp
-
+      ! Cold-start wet/dry flags. On a hot start, read_dg_hotstart then
+      ! replaces ZE, NOFF and WDFLG with the saved state.
       NOFF = WDFLG
 
       call modal_to_nodal(ze(:,:,1), ze_nodal(:,:,2))

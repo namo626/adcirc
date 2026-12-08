@@ -151,6 +151,29 @@ DP > 0 everywhere, and the run stops otherwise. `NOLICA=0` turns off momentum
 advection. DG-SWEM keyed the linear switch on `NOLICAT`, which made
 `NOLICA=NOLICAT=0` produce NaNs on meshes with dry land.
 
+## Hot start (2026-12-08, branch `dg-hotstart`)
+
+A DG run writes `dg.67`/`dg.68` (modal `ZE` and elemental `NOFF`, fulldomain)
+whenever ADCIRC writes `fort.67`/`fort.68`, and a hot start (`IHOT` = 67/68,
+367/368, 567/568) restores them. The file always goes to the run directory, also
+under MPI, where ADCIRC itself puts the binary `fort.6x` in `PE0000/`. A missing
+`dg.6x`, or one whose element count or step does not match `fort.6x`, stops the
+run; so does a hot start from a GWCE run.
+
+```bash
+tests/dgcg/run_hotstart.sh bowl 888            # serial, binary hot start at step 888
+tests/dgcg/run_hotstart.sh bowl 888 4 4 5      # 4 ranks, NetCDF4 hot start
+python3 tests/dgcg/compare_hotstart.py tests/dgcg/runs/hs_bowl_np1_np1_f1
+```
+
+Restarted output is identical to the uninterrupted run (fort.63, fort.64, and
+the volume and n_wet in `dg_mass_balance.txt`) for lake_at_rest, bowl, beach,
+beach_fric and annulus in serial, and for bowl and beach on 4 ranks, with binary
+hot starts; for bowl also with NetCDF4 (serial and 4 ranks). Restarting on a
+different number of ranks works (fulldomain file) but is not bitwise: bowl
+written on 4 and restarted on 2 ranks differs by 9e-10 m from the second step
+on, like any change of partition.
+
 ## Parallel runs (2026-12-06, branch `claude-dgcg-mpi`)
 
 Every case run on 2, 3 and 4 ranks against serial (`compare_runs.py`):

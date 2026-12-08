@@ -993,8 +993,9 @@ contains
 !> @param[in] TimeLoc Current simulation time (seconds)
 !-----------------------------------------------------------------------
    subroutine writeHotstartIfNeeded(IT, TimeLoc)
-      use global, only: NHSINC, NHSTAR, IHOT, NHOUTONCE
+      use global, only: NHSINC, NHSTAR, IHOT, NHOUTONCE, DG_CONT, hss
       use write_output, only: writeHotstart
+      use dg_integration, only: write_dg_hotstart
 #ifdef CSWAN
       use couple2swan, only: WriteSwanHotStart
 #endif
@@ -1010,6 +1011,9 @@ contains
          if (NHOUTONCE) then
             NHSINC = huge(NHSINC)
          end if
+         ! DG first: writeHotstart switches hss%lun to the other file, and
+         ! exits right away for the NHSTAR = 67/68 test modes.
+         if (DG_CONT) call write_dg_hotstart(hss%lun, IT, TimeLoc)
          call writeHotstart(TimeLoc, IT)
 #ifdef CSWAN
          WriteSwanHotStart = .true.
