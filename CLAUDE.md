@@ -48,7 +48,13 @@ otherwise, "the method" below means this DG-CG coupling and not stock ADCIRC.
 Set the last digit of `IM` in `fort.15` to 4, which sets `DG_CONT = .TRUE.`
 (parsed in `src/read_input.F` and in `prep/presizes.F` for adcprep). A last digit
 of 5 or 6 also enables DG, with constant or R-CLIPER rain via
-`src/dg_precipitation.F90`. Rain is not covered by the summary PDF.
+`src/dg_precipitation.F90`. Rain is not covered by the summary PDF. It is a
+continuity source in `RHS_DG_HYDRO` (it also falls on dry elements) plus an
+implicit `-R u/H` momentum term in `Mom_Eqs_New_NC`. The optional fort.15
+namelist `&dgRainControl rainRate=<mm/hr>, rainMomentum=<logical> /` sets the
+constant rate and turns the momentum term on or off; adcprep passes it through.
+The mass check counts rain as a source. Test cases: `rain_basin`, `rain_plane`
+(see the README).
 
 ## Math → code map
 

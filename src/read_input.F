@@ -154,6 +154,8 @@ Casey 251212: Adding time control.
      &   dynamicWaterLevelCorrectionMultiplier,
      &   read_NWS14_NetCdf_using_core_0
       USE OWIWIND,ONLY: nPowellSearchDomains
+      USE dg_precipitation, only: read_rain_control, found_rain_nml,
+     &   const_rain_rate, rain_momentum
       USE MOD_WETDRY, ONLY : noffActive, velmin
       USE ITPACKV
       USE GWCE, ONLY : a00, b00, c00, convcr, isldia, itmax,
@@ -701,6 +703,14 @@ C.... DMW
       subgrid_level0 = level0
       subgrid_level1 = level1
       rewind(15)
+
+!     DG rain: optional &dgRainControl namelist (dg_precipitation module)
+      call read_rain_control(15)
+      write(scratchMessage,'(a,l1,a,es12.5,a,l1)')
+     &   "dgRainControl found=",found_rain_nml,
+     &   " constant rain rate (m/s)=",const_rain_rate,
+     &   " rainMomentum=",rain_momentum
+      call logMessage(ECHO,trim(scratchMessage))
 
 c...  tcm v52.30.01 Addtions for Using Smagorinsky Namelist Options
 c...  read through the fort.15 file for the namelist (Smag_Control) for

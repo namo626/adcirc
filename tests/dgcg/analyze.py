@@ -156,6 +156,75 @@ def analyze_annulus(run, x, y, dp, h0):
     print(f"  u_theta (exact 0)      rms {rms(et) / umax:.3e}  max {max(et) / umax:.3e}")
 
 
+def rain_rate_from_fort15(run):
+    """Constant rain rate (m/s) from &dgRainControl, or None."""
+    for line in open(os.path.join(run, "fort.15")):
+        if line.lstrip().lower().startswith("&dgraincontrol"):
+            for part in line.replace(",", " ").split():
+                if part.lower().startswith("rainrate="):
+                    return float(part.split("=")[1]) / 3.6e6
+            return 25.4 / 3.6e6
+    return None
+
+
+def analyze_rain_basin(run):
+    """Volume gain against R A t. Uses the full-precision volume column (2),
+    relative to the first row, since dV and cum_rain are printed to 6 digits."""
+    rate = rain_rate_from_fort15(run)
+    path = os.path.join(run, "dg_mass_balance.txt")
+    if rate is None or not os.path.exists(path):
+        return
+    title, x, y, dp = read_fort14(os.path.join(run, "fort.14"))
+    area = (max(x) - min(x)) * (max(y) - min(y))
+    rows = [l.split() for l in open(path) if not l.startswith("#")]
+    t1, v1 = float(rows[0][1]), float(rows[0][2])
+    worst = max(abs(float(r[2]) - v1 - rate * area * (float(r[1]) - t1))
+                / (rate * area * float(r[1])) for r in rows[1:])
+    t, dv = float(rows[-1][1]), float(rows[-1][3])
+    print(f"  rain R A t at end      {rate * area * t:.6e} m3  (dV = {dv:.6e})")
+    print(f"  max |dV - R A t|/RAt   {worst:.3e}")
+
+
+def analyze_rain_plane(run, x, y, dp, h0):
+    """Depth and unit discharge on the plane against the kinematic wave.
+    Norms use 10 m <= x <= L-10 m: the kinematic wave has no drawdown at the
+    slope break at x=L (or boundary layer at the wall), and the reservoir floods
+    the ramp late in the run. q is the nodal u*H averaged over the nodes at
+    the grid column nearest x = L-20 m."""
+    rate = rain_rate_from_fort15(run)
+    L = gen_cases.PLANE_L
+    tc = gen_cases.plane_tc(rate)
+    alpha = math.sqrt(gen_cases.PLANE_S0) / gen_cases.PLANE_N
+    plane = [i for i, xi in enumerate(x) if 10.0 <= xi <= L - 10.0]
+    xq = min(set(x), key=lambda v: abs(v - (L - 20.0)))
+    col = [i for i, xi in enumerate(x) if xi == xq]
+    print(f"  rain {rate * 3.6e6:g} mm/hr, t_c = {tc:.0f} s, steady h(L) = "
+          f"{gen_cases.plane_exact(L, 1e9, rate) * 100:.2f} cm")
+    print(f"  {'t/tc':>5s} {'L2(h)':>9s} {'max|err|':>9s} {'relL2':>7s} "
+          f"{'q(x=' + format(xq, '.0f') + ')':>10s} {'q_exact':>10s} {'n_dry':>5s}")
+    vel = {t: v for t, _, v in read_ascii_global(os.path.join(run, "fort.64"), 2)}
+    for t, _, vals in read_ascii_global(os.path.join(run, "fort.63"), 1):
+        if t <= 0:
+            continue
+        se = sh = emax = 0.0
+        ndry = 0
+        for i in plane:
+            he = gen_cases.plane_exact(x[i], t, rate)
+            z = vals[i][0]
+            hn = h0 if z == DRY else z + dp[i]
+            ndry += z == DRY
+            se += (hn - he) ** 2
+            sh += he * he
+            emax = max(emax, abs(hn - he))
+        uv = vel.get(t)
+        q = float("nan")
+        if uv:
+            q = sum(uv[i][0] * (vals[i][0] + dp[i]) for i in col if vals[i][0] != DRY) / len(col)
+        qe = alpha * gen_cases.plane_exact(xq, t, rate) ** (5.0 / 3.0)
+        print(f"  {t / tc:5.2f} {math.sqrt(se / len(plane)):9.2e} {emax:9.2e} "
+              f"{math.sqrt(se / sh):7.3f} {q:10.3e} {qe:10.3e} {ndry:5d}")
+
+
 def h0_from_fort15(run):
     for line in open(os.path.join(run, "fort.15")):
         if "H0" in line.split("!")[-1]:
@@ -170,7 +239,7 @@ def main():
     a = ap.parse_args()
     title, x, y, dp = read_fort14(os.path.join(a.run, "fort.14"))
     case = a.case or next((c for c in ("lake_at_rest", "parabolic_bowl", "sloping_beach",
-                                       "quarter_annulus")
+                                       "quarter_annulus", "rain_basin", "rain_plane")
                            if title.startswith(c)), None)
     print(f"{a.run}: {title}")
     print(f"  finished normally      {finished(a.run)}")
@@ -182,6 +251,10 @@ def main():
         analyze_bowl(a.run, x, y, dp, h0)
     elif case in ("annulus", "quarter_annulus"):
         analyze_annulus(a.run, x, y, dp, h0)
+    elif case == "rain_basin":
+        analyze_rain_basin(a.run)
+    elif case == "rain_plane":
+        analyze_rain_plane(a.run, x, y, dp, h0)
 
 
 if __name__ == "__main__":

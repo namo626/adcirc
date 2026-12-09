@@ -190,7 +190,7 @@ C*******************************************************************************
      &  IPERCONN, VIDispDXOH, VIDispDYOH, IFSFM, CAliDisp,
      &  usingDynamicWaterLevelCorrection, windlim,
      &  dynamicWaterLevelCorrection1, dynamicWaterLevelCorrection2, H0,
-     &  ilump, H1, H2, dg_cont
+     &  ilump, H1, H2, dg_cont, rainflag
 #ifdef CMPI
      &  , dumy1
 #endif
@@ -214,6 +214,7 @@ C----- END DW
       USE MOD_SUBDOMAIN, ONLY : subdomainOn, enforceBN, enforceUVOB, 
      &                       enforceUVCB
       USE SPONGELAYER
+      use dg_precipitation, only: node_rain, rain_momentum
       USE WIND, ONLY: PRBCKGRND_MH2O, windLimiter
       use mod_logging, only: t_log_scope, init_log_scope
 C... SB
@@ -251,6 +252,7 @@ C... SB
       REAL(8) DU1DXA, DU1DYA, DV1DXA, DV1DYA
       REAL(8) EVMH1N1, EVMH1N2, EVMH1N3, EVMEle, EVMSmag
       REAL(8) H1N1, H1N2, H1N3, H1Avg
+      REAL(8) RAINDRAG
       REAL(8) H2N1, H2N2, H2N3, H2Avg, H2s
       REAL(8) LSXXN1, LSXXN2, LSXXN3
       REAL(8) LSXYN1, LSXYN2, LSXYN3
@@ -953,6 +955,17 @@ C......  END DW
 C        WJP 02.24.2018: Get the cofficients of the matrix
          VCOEFXX = DTO2*(TKM(1,I) + SPNGCOEF_X) 
          VCOEFYY = DTO2*(TKM(2,I) + SPNGCOEF_Y)
+C...     DG rain: rain falling with zero horizontal momentum adds mass R
+C        (m/s) but no momentum, so the non-conservative momentum equation
+C        gets -R u/H. Treated like linear friction (Crank-Nicolson, R/H at
+C        t^{n+1}, floored at H0 as WRITE_RESULTS does; DP+ETA2 rather
+C        than H2, which is the still-water depth when NOLIFA=0).
+         RAINDRAG = 0.D0
+         IF (DG_CONT.AND.rainflag.NE.0.AND.rain_momentum) THEN
+            RAINDRAG = DTO2*node_rain(I)/MAX(DP(I)+ETA2(I),H0)
+            VCOEFXX = VCOEFXX + RAINDRAG
+            VCOEFYY = VCOEFYY + RAINDRAG
+         ENDIF
 C        WJP 05.28.2019: Add the Spherical coordinate correction term 
 C        (refer; Kolar et al., 1994, doi:10.1080/00221689409498786)
 C        Equation (41) [refer also Eq. (37)]
@@ -977,6 +990,8 @@ Csb...
      &        H1(I), H2(I), VCOEFXX, VCOEFYY
             IF ((NWS.NE.0).OR.(NRS.NE.0)) WRITE(*,'(A,2ES12.4)')
      &        ' TRACE   dU wind            ', WSX, WSY
+            IF (RAINDRAG.NE.0.D0) WRITE(*,'(A,ES12.4)')
+     &        ' TRACE   rain dt/2*R/H      ', RAINDRAG
          ENDIF
       
 C...     WJP: Use the spatial gradients of the baroclinic pressure

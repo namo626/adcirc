@@ -41,7 +41,7 @@ module dg_integration
       !! True for elevation- or flux-specified boundary edges
    real(8), allocatable :: mb_ze_old(:)
       !! Element-mean elevation at the start of the step
-   real(8) :: mb_vol0 = 0.d0, mb_cum_inflow = 0.d0
+   real(8) :: mb_vol0 = 0.d0, mb_cum_inflow = 0.d0, mb_cum_rain = 0.d0
    ! Pressure-jump edges, eq. (4). Momentum is assembled over wet elements only
    ! (NCELE = NOFF, TotalArea = wet area), so the consistent jump term uses only
    ! edges interior to the wet region: edges with a dry neighbour are skipped.
@@ -1385,9 +1385,11 @@ contains
 !        r_K = A_K*(zbar_K^{n+1} - zbar_K^n) + dt*sum_{e in K} s_{K,e}*Phi_e
 !     where s = +1 if K = NEDEL(1,e) (n points out of K) and -1 otherwise.
 !     r_K = 0 means each element's mass change equals its single-valued edge
-!     fluxes, i.e. local conservation. Globally:
-!        V(t) - V(0) - (cumulative net boundary inflow) = 0.
-!     Valid for forward Euler (NRK = 1), without rain. Under MPI, r_K is
+!     fluxes, i.e. local conservation. With rain, the rain volume added to
+!     mode 1 in RHS_DG_HYDRO, dt*A_K*sum_i SRFAC(1,i,K)*R_K, is subtracted
+!     from r_K and counted as a source. Globally:
+!        V(t) - V(0) - (cumulative net boundary inflow) - (cumulative rain) = 0.
+!     Valid for forward Euler (NRK = 1). Under MPI, r_K is
 !     evaluated for owned elements only (their edge fluxes are all computed
 !     locally), boundary inflow is counted on edges of owned elements, and
 !     volume, inflow, sum|r_K|, n_wet (sum) and max|r_K|/A_K (max) are reduced.
@@ -1418,10 +1420,11 @@ contains
             end do
             call mb_reduce_sum(mb_vol0)
             mb_cum_inflow = 0.d0
+            mb_cum_rain = 0.d0
             if (myproc /= 0) return
             open (newunit=mb_unit, file='dg_mass_balance.txt', status='replace', action='write')
-            write (mb_unit, '(a)') '# it  time(s)  volume(m3)  dV=V-V0  cum_inflow  global_err=dV-inflow' // &
-               '  rel_global_err  max|r_K|/A_K(m)  sum|r_K|(m3)  n_wet'
+            write (mb_unit, '(a)') '# it  time(s)  volume(m3)  dV=V-V0  cum_inflow  global_err=dV-inflow-rain' // &
+               '  rel_global_err  max|r_K|/A_K(m)  sum|r_K|(m3)  n_wet  cum_rain(m3)'
          end subroutine mass_check_init
 
          logical function mb_owned(j)
@@ -1471,11 +1474,12 @@ contains
          subroutine mass_check_end(it, time)
             use mesh, only: AREAS
             use DG, only: NEDGES
+            use dg_precipitation, only: elem_rain
             integer, intent(in) :: it
             real(8), intent(in) :: time
 
             integer :: j, e, k, ged
-            real(8) :: area, r, rmax, rsum, vol, inflow, dv, gerr, nwet
+            real(8) :: area, r, rmax, rsum, vol, inflow, dv, gerr, nwet, rain, dzrain
             real(8), allocatable :: net_out(:)
 
             allocate (net_out(MNE))
@@ -1497,11 +1501,19 @@ contains
             rsum = 0.d0
             vol = 0.d0
             nwet = 0.d0
+            rain = 0.d0
             do j = 1, MNE
                if (.not. mb_owned(j)) cycle
                if (WDFLG(j) == 1) nwet = nwet + 1.d0
                area = 0.5d0*AREAS(j)
-               r = area*(ZE(1, j, 1) - mb_ze_old(j)) + DTDP*net_out(j)
+               ! Mode-1 rain increment, as added in RHS_DG_HYDRO
+               dzrain = 0.d0
+               do k = 1, 3
+                  dzrain = dzrain + SRFAC(1, k, j, pa)*elem_rain(j)
+               end do
+               dzrain = DTDP*dzrain
+               rain = rain + area*dzrain
+               r = area*(ZE(1, j, 1) - mb_ze_old(j) - dzrain) + DTDP*net_out(j)
                rmax = max(rmax, abs(r)/area)
                rsum = rsum + abs(r)
                vol = vol + area*(ZE(1, j, 1) + HB(1, j, 1))
@@ -1509,13 +1521,15 @@ contains
             call mb_reduce_sum(vol)
             call mb_reduce_sum(rsum)
             call mb_reduce_sum(nwet)
+            call mb_reduce_sum(rain)
             call mb_reduce_max(rmax)
             deallocate (net_out)
+            mb_cum_rain = mb_cum_rain + rain
             if (myproc /= 0) return
             dv = vol - mb_vol0
-            gerr = dv - mb_cum_inflow
-            write (mb_unit, '(i10,1x,es16.8,1x,es22.14,6(1x,es13.5),1x,i9)') it, time, vol, dv, &
-               mb_cum_inflow, gerr, gerr/mb_vol0, rmax, rsum, nint(nwet)
+            gerr = dv - mb_cum_inflow - mb_cum_rain
+            write (mb_unit, '(i10,1x,es16.8,1x,es22.14,6(1x,es13.5),1x,i9,1x,es13.5)') it, time, vol, dv, &
+               mb_cum_inflow, gerr, gerr/mb_vol0, rmax, rsum, nint(nwet), mb_cum_rain
             if (mod(it, 100) == 0) flush (mb_unit)
          end subroutine mass_check_end
 

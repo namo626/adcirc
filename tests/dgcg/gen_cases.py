@@ -18,6 +18,11 @@ bowl           Thacker's parabolic bowl, closed basin with moving shoreline.
 beach          Tidal flow on a planar sloping beach driven by an elevation
                boundary. No exact solution; tests wetting/drying fronts and
                mass balance with boundary fluxes.
+rain_basin     Constant rain (IM=5) on a closed basin that is half dry land.
+               Exact: V(t) = V(0) + R A t, local residuals at round-off.
+rain_plane     Constant rain on a dry tilted plane with Manning friction that
+               drains into a closed reservoir. Kinematic-wave solution on the
+               plane: h = min(R t, (R x / alpha)^(3/5)), alpha = sqrt(S0)/n.
 """
 import argparse
 import cmath
@@ -122,6 +127,20 @@ class Mesh:
                 f.writelines(f"{n}\n" for n in s)
 
 
+def write_fort13_attrs(path, mesh, title, attrs):
+    """attrs: list of (name, units, default, value(x, y)). Nodes whose value
+    equals the default are omitted."""
+    with open(path, "w") as f:
+        f.write(f"{title}\n{len(mesh.x)}\n{len(attrs)}\n")
+        for name, units, default, _ in attrs:
+            f.write(f"{name}\n{units}\n1\n{default}\n")
+        for name, _, default, fn in attrs:
+            vals = [(k, fn(x, y)) for k, (x, y) in enumerate(zip(mesh.x, mesh.y), 1)]
+            nondef = [(k, v) for k, v in vals if v != default]
+            f.write(f"{name}\n{len(nondef)}\n")
+            f.writelines(f"{k} {v:.12f}\n" for k, v in nondef)
+
+
 def write_fort13(path, mesh, title, eta0):
     """Initial elevation via sea_surface_height_above_geoid (cold start)."""
     vals = [(k, eta0(x, y)) for k, (x, y) in enumerate(zip(mesh.x, mesh.y), 1)]
@@ -139,8 +158,9 @@ def write_fort13(path, mesh, title, eta0):
 # --------------------------------------------------------------------------
 def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
                  dramp=0.0, nodal_attrs=(), tide=None, tau=0.0, nolifa=2,
-                 nolibf=0):
-    """tide: None or (amplitude, period_s, n_open_nodes) for one constituent."""
+                 nolibf=0, rain=None, rain_momentum=True):
+    """tide: None or (amplitude, period_s, n_open_nodes) for one constituent.
+    rain: None, or a constant rain rate in mm/hr (IM=5 plus &dgRainControl)."""
     nwp = len(nodal_attrs)
     L = []
 
@@ -154,7 +174,10 @@ def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
     add(str(max(1, nspool)), "NSCREEN")
     add("0", "IHOT")
     add("1", "ICS - Cartesian")
-    add("4", "IM - 2DDI with DG continuity")
+    if rain is None:
+        add("4", "IM - 2DDI with DG continuity")
+    else:
+        add("5", "IM - 2DDI with DG continuity + constant rain")
     add(str(nolibf), "NOLIBF - 0 linear (TAU below; 0 -> frictionless), 1 quadratic (CF below)")
     add(str(nolifa), "NOLIFA (0 linear, also linearizes DG continuity; 2 wetting/drying)")
     add(str(nolica), "NOLICA")
@@ -202,6 +225,9 @@ def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
     add("0 0 0 0", "NHASE NHASV NHAGE NHAGV")
     add("0 0", "NHSTAR NHSINC")
     add("1 0 1.E-10 25", "ITITER ISLDIA CONVCR ITMAX")
+    if rain is not None:
+        L.append(f"&dgRainControl rainRate={rain}, "
+                 f"rainMomentum={'.true.' if rain_momentum else '.false.'} /")
     with open(path, "w") as f:
         f.write("\n".join(L) + "\n")
 
@@ -345,9 +371,92 @@ def case_beach_fric(outdir, dx=200.0, h0=0.01):
     return case_beach(outdir, dx=dx, h0=h0, cf=0.0025)
 
 
+def case_rain_basin(outdir, dx=50.0, h0=1e-3, rain=100.0, hours=1.0, cf=0.0025):
+    """2 km x 1 km closed basin. The bed rises linearly from 1 m below the
+    datum at x=0 to 1 m above it at x=2 km, so with zeta=0 the east half is dry
+    land. Constant rain (mm/hr) for `hours`; quadratic friction cf."""
+    Lx, Ly = 2000.0, 1000.0
+    nx, ny = round(Lx / dx), round(Ly / dx)
+    m = Mesh(0, Lx, 0, Ly, nx, ny, jitter=0.2, seed=5)
+
+    def depth(x, y):
+        return 1.0 - 2.0 * x / Lx
+
+    perim = m.ccw_perimeter()
+    m.write_fort14(os.path.join(outdir, "fort.14"), f"rain_basin dx={dx:g}", depth,
+                   land_bnd=[(0, perim + [perim[0]])])
+    dt = round(0.1 * dx / math.sqrt(G * 1.2), 3)
+    rnday = hours * 3600.0 / 86400.0
+    nsteps = round(rnday * 86400 / dt)
+    write_fort15(os.path.join(outdir, "fort.15"), "rain on a half-dry basin", dt, rnday, h0,
+                 nspool=max(1, round(300 / dt)), nolica=1,
+                 nolibf=1 if cf > 0 else 0, tau=cf, rain=rain)
+    return dict(dt=dt, nsteps=nsteps, ne=len(m.elems), np=len(m.x), area=Lx * Ly,
+                rain_m=rain / 1000.0 * hours)
+
+
+# Rain on a tilted plane (kinematic-wave runoff)
+PLANE_L = 200.0      # plane length (m), wall at x=0, draining toward +x
+PLANE_S0 = 0.005     # plane slope
+PLANE_ZEND = 0.5     # bed elevation above datum at the foot of the plane (m)
+PLANE_N = 0.03       # Manning n
+PLANE_RAMP = 20.0    # ramp from the plane foot down to the reservoir floor (m)
+PLANE_RES = 100.0    # reservoir length (m)
+PLANE_ZRES = -1.0    # reservoir floor elevation (m)
+
+
+def plane_bed(x):
+    """Bed elevation above datum (m)."""
+    if x <= PLANE_L:
+        return PLANE_ZEND + PLANE_S0 * (PLANE_L - x)
+    if x <= PLANE_L + PLANE_RAMP:
+        f = (x - PLANE_L) / PLANE_RAMP
+        return PLANE_ZEND + f * (PLANE_ZRES - PLANE_ZEND)
+    return PLANE_ZRES
+
+
+def plane_exact(x, t, rate):
+    """Kinematic-wave depth (m) on the plane at distance x from the wall for
+    rain rate `rate` (m/s) starting at t=0 on a dry plane."""
+    alpha = math.sqrt(PLANE_S0) / PLANE_N
+    return min(rate * t, (rate * max(x, 0.0) / alpha) ** 0.6)
+
+
+def plane_tc(rate):
+    """Time of concentration (s): the plane reaches steady state."""
+    alpha = math.sqrt(PLANE_S0) / PLANE_N
+    return (PLANE_L / (alpha * rate ** (2.0 / 3.0))) ** 0.6
+
+
+def case_rain_plane(outdir, dx=5.0, h0=1e-3, rain=100.0, rain_momentum=True, tend=None):
+    """Dry 200 m plane (slope 0.005, Manning 0.03) draining into a closed
+    reservoir at zeta=0. Constant rain (mm/hr) on the whole domain."""
+    Lx, Ly = PLANE_L + PLANE_RAMP + PLANE_RES, 20.0
+    nx, ny = round(Lx / dx), max(2, round(Ly / dx))
+    m = Mesh(0, Lx, 0, Ly, nx, ny, jitter=0.2, seed=13)
+    perim = m.ccw_perimeter()
+    m.write_fort14(os.path.join(outdir, "fort.14"), f"rain_plane dx={dx:g}",
+                   lambda x, y: -plane_bed(x), land_bnd=[(0, perim + [perim[0]])])
+    write_fort13_attrs(os.path.join(outdir, "fort.13"), m, "rain plane Manning n",
+                       [("mannings_n_at_sea_floor", "s/m^(1/3)", PLANE_N,
+                         lambda x, y: PLANE_N)])
+    rate = rain / 3.6e6
+    tc = plane_tc(rate)
+    tend = tend or 2.5 * tc
+    dt = round(min(0.25, 0.1 * dx / (math.sqrt(G * (PLANE_ZEND - PLANE_ZRES)) + 1.0)), 3)
+    rnday = tend / 86400.0
+    nsteps = round(tend / dt)
+    write_fort15(os.path.join(outdir, "fort.15"), "rain on a tilted plane", dt, rnday, h0,
+                 nspool=max(1, round(60 / dt)), nolica=1, nolibf=1, tau=0.0,
+                 nodal_attrs=("mannings_n_at_sea_floor",), rain=rain,
+                 rain_momentum=rain_momentum)
+    return dict(dt=dt, nsteps=nsteps, ne=len(m.elems), np=len(m.x), tc=tc)
+
+
 CASES = {"lake_at_rest": case_lake_at_rest, "bowl": case_bowl, "beach": case_beach,
          "beach_fric": case_beach_fric,
-         "annulus": case_annulus}
+         "annulus": case_annulus, "rain_basin": case_rain_basin,
+         "rain_plane": case_rain_plane}
 
 
 def main():

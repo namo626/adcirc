@@ -38,12 +38,50 @@ from [adcirc-testsuite](https://github.com/adcirc/adcirc-testsuite).
 | `beach` | generated | tide running up a planar 1:2000 beach from an elevation boundary; mass balance with boundary fluxes | none |
 | `beach_fric` | generated | `beach` with quadratic friction, Cd = 0.0025 (the realistic version; `beach` is the frictionless stress test) | quadratic 0.0025 |
 | `shinnecock` | testsuite `adcirc_shinnecock_inlet` | real mesh with tidal flats | hybrid nonlinear (as in the suite) |
+| `rain_basin` | generated | constant rain (`IM=5`, 100 mm/hr, 1 h) on a closed 2 km × 1 km basin whose east half is dry land (bed from 1 m below to 1 m above datum). Exact: V(t) = V(0) + R A t, local residuals at round-off | quadratic 0.0025 |
+| `rain_plane` | generated | rain on a dry 200 m plane (slope 0.005) draining over a ramp into a closed reservoir; kinematic-wave solution h = min(R t, (R x/α)^{3/5}), α = √S₀/n on the plane | Manning n = 0.03 (fort.13) |
 
 Changes to `shinnecock` relative to the suite: `IM=4`, `NTIP=0` and `NTIF=0`
 (the DG path has no tidal potential term), `NRAMP=1` with `DRAMP=0.5`,
 hot-start output off, and `DT` 3.0→0.5 s. The smallest inlet element has
 h/c ≈ 2.3 s, so the suite's 3 s step is far above the explicit P1 DG limit;
 it blows up within 200 s.
+
+## Rain
+
+The last digit of `IM` set to 5 gives constant rain over the whole domain, and 6
+gives R-CLIPER rain (`NWS=20` only). Rain is a source `R` in the DG continuity
+equation. With rain on, momentum also gets `-R u/H` for rain falling with zero
+horizontal momentum. It is treated implicitly, like linear friction. An optional
+fort.15 namelist sets the constant rate and turns the momentum term on or off.
+adcprep copies it to the subdomain fort.15 files:
+
+```
+&dgRainControl rainRate=100.0, rainMomentum=.true. /
+```
+
+`rainRate` is in mm/hr (default 25.4, i.e. 1 in/hr). `rainMomentum` defaults to `.true.`.
+
+Rain also falls on dry elements. It raises their mean (mode 1). A dry element
+whose depth is uniform at H0 becomes wet at the next step's `positive_depth`,
+once every vertex is deeper than H0 + 1e-5. That is how a dry plane starts to
+flow.
+
+Results (serial; 4 MPI ranks match bitwise in fort.63):
+
+- `rain_basin`: global error 2e-14·V0, max |r_K|/A_K 6e-17 m, and
+  |ΔV − R A t|/(R A t) 4e-12. The whole dry half wets and drains toward the
+  basin. Nodes on the east wall (the divide, where h → 0) are written as dry
+  because their nodal depth sits at the H0 floor.
+- `rain_plane` (dx = 5 m, H0 = 1 mm, 100 mm/hr, t_c = 954 s). `analyze.py`
+  compares h on 10 m ≤ x ≤ 190 m and q = uH at x = 180 m with the kinematic
+  wave. At steady state the relative L2 error in h is 1.3% and q is within 1%.
+  On the rising limb the error is about H0, from the initial H0 film on the dry
+  plane (relative L2 0.62 at t = 0.06 t_c with H0 = 1 mm, 0.085 with
+  H0 = 1e-4). Near the slope break at x = L the solution departs from the
+  kinematic wave, as expected (drawdown over the ramp), and the foot node is
+  written as dry. The `-R u/H` term changes h by < 0.1% here, because friction
+  dominates.
 
 ## Web monitor
 
@@ -78,7 +116,7 @@ The following environment variables are read at the first time step
 (`dg_integration.F90`):
 
 - `ADCIRC_DG_MASSCHECK=1` writes `dg_mass_balance.txt`, one row per step. It
-  needs `NRK=1` and no rain. Under MPI, rank 0 writes it: `r_K` is evaluated for
+  needs `NRK=1`. Under MPI, rank 0 writes it: `r_K` is evaluated for
   the elements each rank owns (`RESELEM`, from DG.18), and the totals are
   reduced across ranks, so the file has the same meaning as in serial.
   - Local residual per element:
@@ -88,7 +126,11 @@ The following environment variables are read at the first time step
     single-valued edge fluxes. Any change to mode 1 from the positive-depth
     operator or the limiter shows up here.
   - Global: `V(t) − V(0) − ∫ (net boundary inflow) dt`.
-  - Columns: `it time V dV cum_inflow global_err rel_global_err max|r_K|/A_K sum|r_K| n_wet`.
+  - With rain, the mode-1 increment from rain, `Δt Σ_i SRFAC(1,i,K) R_K`, is
+    subtracted from `r_K`, and the cumulative rain volume is a source in the
+    global balance.
+  - Columns: `it time V dV cum_inflow global_err rel_global_err max|r_K|/A_K sum|r_K| n_wet cum_rain`.
+    `dV` and `cum_rain` are printed to 6 digits; use `V` for precise checks.
 - `ADCIRC_DG_JUMPALL=1` restores the original eq. (4) jump term, summed over
   every interior edge. By default, edges with a dry neighbour are skipped
   (this used to be the opt-in `ADCIRC_DG_JUMPSKIP=1`). Momentum is assembled

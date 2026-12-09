@@ -15,11 +15,62 @@ module DG_PRECIPITATION
    implicit none
 
    private
-   public :: elem_rain, init_precipitation, UPDATE_PREC
+   public :: elem_rain, node_rain, init_precipitation, UPDATE_PREC, &
+             read_rain_control, write_rain_control
    integer, private, parameter :: sz = 8
-   integer, public, protected :: model_type
+   integer, public, protected :: model_type = 0
    real(SZ), allocatable, private :: PREC2(:), PREC3(:) ! Parametric rainfall
+
+   ! &dgRainControl namelist in fort.15 (optional, read by read_input and
+   ! passed through by adcprep):
+   !   rainRate     constant rain rate in mm/hr, used when the last IM digit is 5
+   !                (default 25.4 mm/hr = 1 in/hr)
+   !   rainMomentum .true. (default) adds the momentum loss of rain falling with
+   !                zero horizontal momentum, -R u/H, to the DG momentum equation
+   real(SZ), private :: rainRate = 25.4d0
+   logical, private :: rainMomentum = .true.
+   namelist /dgRainControl/ rainRate, rainMomentum
+   real(SZ), public, protected :: const_rain_rate = 25.4d0/3.6d6
+      !! Constant rain rate (m/s)
+   logical, public, protected :: rain_momentum = .true.
+      !! Apply -R u/H in momentum (with DG_CONT and rain on)
+   logical, public, protected :: found_rain_nml = .false.
 contains
+
+   subroutine read_rain_control(iunit)
+     !! Read the optional &dgRainControl namelist from an open fort.15 and rewind it
+      implicit none
+      integer, intent(in) :: iunit
+      integer :: ios
+      character(len=256) :: msg
+
+      rewind (iunit)
+      read (unit=iunit, nml=dgRainControl, iostat=ios, iomsg=msg)
+      if (ios > 0) then
+         write (*, '(2a)') 'ERROR: could not read the dgRainControl namelist: ', trim(msg)
+         stop 1
+      end if
+      ! ios < 0: not found (or namelist at EOF without a newline; then values were set)
+      found_rain_nml = (ios == 0) .or. (rainRate /= 25.4d0) .or. (.not. rainMomentum)
+      if (rainRate < 0.d0) then
+         write (*, '(a)') 'ERROR: dgRainControl rainRate must be >= 0 (mm/hr)'
+         stop 1
+      end if
+      const_rain_rate = rainRate/3.6d6
+      rain_momentum = rainMomentum
+      rewind (iunit)
+   end subroutine read_rain_control
+
+   subroutine write_rain_control(iunit)
+     !! Write the &dgRainControl namelist (adcprep subdomain fort.15)
+      implicit none
+      integer, intent(in) :: iunit
+      if (.not. found_rain_nml) return
+      write (iunit, '(a)') '! -- Begin DG Rain Control Namelist --'
+      write (iunit, '(a,es24.16,a)') '&dgRainControl rainRate=', rainRate, ','
+      write (iunit, '(a,l1,a)') '    rainMomentum=', rainMomentum, ' /'
+      write (iunit, '(a)') '! -- End DG Rain Control Namelist --'
+   end subroutine write_rain_control
 
    subroutine init_precipitation(model_type_)
      !! Initialize precipitation mode and state
@@ -46,8 +97,7 @@ contains
       if (model_type == 0) then
          SOURCE_R1 = 0.d0
       elseif (model_type == 1) then
-         ! 1 inch rain / hour in m/s
-         SOURCE_R1 = 7.0556d-6
+         SOURCE_R1 = const_rain_rate
       else
          N1 = NM(I, 1)
          N2 = NM(I, 2)
@@ -59,6 +109,21 @@ contains
          SOURCE_R1 = 0.d0
       end if
    end function elem_rain
+
+   pure function node_rain(i) result(rate)
+     !! Return current rain intensity (m/s) at node i
+      implicit none
+      integer, intent(in) :: i
+      real(SZ) :: rate
+
+      if (model_type == 0) then
+         rate = 0.d0
+      elseif (model_type == 1) then
+         rate = const_rain_rate
+      else
+         rate = max(PREC2(i), 0.d0)
+      end if
+   end function node_rain
 
    pure function computeTRR_IPET(dist, LatestRmax, Pn, Pc) result(TRR)
       implicit none
