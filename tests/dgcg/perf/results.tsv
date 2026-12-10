@@ -1,0 +1,39 @@
+gwce_r1	bowl	0	2.0	0.0410446572	1773	3.11	1	ERROR: timestep: Elevation exceeded ErrorElev threshold (nonfatal input warning)
+gwce_r1	bowl_dx50	0	1.0	0.0410446572	3546	13.88	1	ERROR: timestep: Elevation exceeded ErrorElev threshold (nonfatal input warning)
+gwce_r1	lake_at_rest	0	1.596	0.0416666667	2256	13.47	0	ok (nonfatal input warning)
+gwce_r1	beach_fric	0	3.91	0.5	11049	6.78	0	ok
+gwce_r2	bowl	0	2.0	0.0410446572	1773	3.00	1	ERROR: timestep: Elevation exceeded ErrorElev threshold (nonfatal input warning)
+dg_r1	bowl	4	2.0	0.0410446572	1773	25.18	0	ok (nonfatal input warning)
+gwce_r2	lake_at_rest	0	1.596	0.0416666667	2256	7.81	0	ok (nonfatal input warning)
+dg_r1	lake_at_rest	4	1.596	0.0416666667	2256	19.42	0	ok (nonfatal input warning)
+dg_r1	bowl_dx50	4	1.0	0.0410446572	3546	110.70	0	ok (nonfatal input warning)
+gwce_r2	shinnecock	0	0.5	0.125	21600	84.18	0	ok
+dg_r1	beach_fric	4	3.91	0.5	11049	6.32	0	ok
+gwce_r3	bowl_dx50	0	1.0	0.0410446572	3546	13.66	1	ERROR: timestep: Elevation exceeded ErrorElev threshold (nonfatal input warning)
+dg_r2	bowl	4	2.0	0.0410446572	1773	13.90	0	ok (nonfatal input warning)
+gwce_r3	beach_fric	0	3.91	0.5	11049	6.72	0	ok
+gwce_x2	bowl	0	4.0	0.0410446572	887	0.40	1	ERROR: timestep: Elevation exceeded ErrorElev threshold (nonfatal input warning)
+gwce_x4	bowl	0	8.0	0.0410446572	443	0.16	1	ok (nonfatal input warning)
+dg_r2	lake_at_rest	4	1.596	0.0416666667	2256	10.12	0	ok (nonfatal input warning)
+gwce_r1	shinnecock	0	0.5	0.125	21600	131.69	0	ok
+gwce_r2	bowl_dx50	0	1.0	0.0410446572	3546	21.09	1	ERROR: timestep: Elevation exceeded ErrorElev threshold (nonfatal input warning)
+gwce_r2	beach_fric	0	3.91	0.5	11049	9.69	0	ok
+gwce_r3	bowl	0	2.0	0.0410446572	1773	2.79	1	ERROR: timestep: Elevation exceeded ErrorElev threshold (nonfatal input warning)
+gwce_r3	lake_at_rest	0	1.596	0.0416666667	2256	7.39	0	ok (nonfatal input warning)
+dg_r1	shinnecock	4	0.5	0.125	21600	177.96	0	ok
+dg_r2	shinnecock	4	0.5	0.125	21600	118.95	0	ok
+gwce_r3	shinnecock	0	0.5	0.125	21600	79.72	0	ok
+gwce_x2	lake_at_rest	0	3.192	0.0416666667	1128	3.70	0	ok (nonfatal input warning)
+gwce_x4	lake_at_rest	0	6.384	0.0416666667	564	1.92	0	ok (nonfatal input warning)
+dg_r2	bowl_dx50	4	1.0	0.0410446572	3546	104.98	0	ok (nonfatal input warning)
+dg_r2	beach_fric	4	3.91	0.5	11049	5.93	0	ok
+dg_r3	bowl	4	2.0	0.0410446572	1773	12.74	0	ok (nonfatal input warning)
+dg_r3	lake_at_rest	4	1.596	0.0416666667	2256	9.46	0	ok (nonfatal input warning)
+dg_r3	bowl_dx50	4	1.0	0.0410446572	3546	105.25	0	ok (nonfatal input warning)
+dg_r3	beach_fric	4	3.91	0.5	11049	5.91	0	ok
+gwce_dt3.0	shinnecock	0	3.0	0.125	3600	13.42	0	ok
+gwce_x2	beach_fric	0	7.82	0.5	5524	3.27	0	ok
+gwce_x4	beach_fric	0	15.64	0.5	2762	1.66	0	ok
+dg_r3	shinnecock	4	0.5	0.125	21600	108.75	0	ok
+gwce_x2	bowl_dx50	0	2.0	0.0410446572	1773	0.37	1	ok (nonfatal input warning)
+gwce_x4	bowl_dx50	0	4.0	0.0410446572	887	0.38	1	ok (nonfatal input warning)
