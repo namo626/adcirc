@@ -61,6 +61,13 @@ module dg_integration
    logical :: ocean_check_on = .false.
    integer :: ocean_unit
 
+   ! Mass-violation check in INTERNAL_EDGE_HYDRO (EXPERIMENT). By default it
+   ! compares an edge's flux over the whole step DTDP with the element mass.
+   ! In Shu-Osher form, RK stage irk applies a forward Euler substep of
+   ! BTVD(irk,irk)/ATVD(irk,irk)*DTDP to ZE(:,:,irk); ADCIRC_DG_STAGECHECK=1
+   ! uses that substep instead (identical for forward Euler and SSP(3,3)).
+   logical :: stage_check = .false.
+
    public :: DG_HYDRO_TIMESTEP
 contains
 
@@ -172,6 +179,8 @@ contains
             end if
             call get_environment_variable('ADCIRC_DG_OBNOADV', v, status=st)
             ob_noadv = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_STAGECHECK', v, status=st)
+            stage_check = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_OCEANCHECK', v, status=st)
             ocean_check_on = (st == 0 .and. trim(v) == '1')
 #ifdef CMPI
@@ -796,6 +805,11 @@ contains
             real(SZ) :: EDFAC_IN, EDFAC_EX
             real(SZ) :: XLEN_EL_IN, XLEN_EL_EX
             real(SZ) :: MASS_EL_IN, MASS_EL_EX
+            real(SZ) :: DT_CHK
+
+            ! Time step used by the mass-violation check (see stage_check)
+            DT_CHK = DTDP
+            if (stage_check .and. ATVD(IRK, IRK) > 0.d0) DT_CHK = DTDP*BTVD(IRK, IRK)/ATVD(IRK, IRK)
 
             do L = 1, NIEDS
 
@@ -884,8 +898,8 @@ contains
 !.....Check if the flux is large enough to dry up the elements
 !.....1.01D0 is a safty factor.
 
-                     if ((1.01d0*F_HAT*XLEN(GED)*DTDP >= MASS_EL_IN) &
-                         .or. (1.01d0*F_HAT*XLEN(GED)*DTDP*(-1.d0) >= &
+                     if ((1.01d0*F_HAT*XLEN(GED)*DT_CHK >= MASS_EL_IN) &
+                         .or. (1.01d0*F_HAT*XLEN(GED)*DT_CHK*(-1.d0) >= &
                                MASS_EL_EX)) then
 #if 1
                        print '(a,i6,a,es14.6,a,i9)', 'ERROR: Mass violation on proc ', MYPROC, &

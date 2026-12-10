@@ -1,0 +1,173 @@
+rk11_x1	bowl	4	2.0	0.0410446572	1773	14.16	0	ok (nonfatal input warning)	1,1
+rk22_x1	bowl	4	2.0	0.0410446572	1773	20.80	0	ok (nonfatal input warning)	2,2
+rk11_x1.5	bowl	4	3.0	0.0410446572	1182	9.46	0	ok (nonfatal input warning)	1,1
+rk11_x2	bowl	4	4.0	0.0410446572	887	1.45	0	ERROR: Mass violation on proc 0 t= 6.240000E+02 local edge 4507 (nonfatal input warning)	1,1
+rk32_x1	bowl	4	2.0	0.0410446572	1773	27.49	0	ok (nonfatal input warning)	3,2
+rk42_x1	bowl	4	2.0	0.0410446572	1773	33.91	0	ok (nonfatal input warning)	4,2
+rk22_x1.5	bowl	4	3.0	0.0410446572	1182	14.11	0	ok (nonfatal input warning)	2,2
+rk22_x2	bowl	4	4.0	0.0410446572	887	2.04	0	ERROR: Mass violation on proc 0 t= 6.160000E+02 local edge 4507 (nonfatal input warning)	2,2
+rk52_x1	beach_fric	4	3.91	0.5	11049	18.76	0	ok	5,2
+rk32_x1.5	bowl	4	3.0	0.0410446572	1182	17.95	0	ok (nonfatal input warning)	3,2
+rk32_x2	bowl	4	4.0	0.0410446572	887	2.61	0	ERROR: Mass violation on proc 0 t= 6.160000E+02 local edge 4507 (nonfatal input warning)	3,2
+rk33_x1	beach_fric	4	3.91	0.5	11049	12.78	0	ok	3,3
+rk42_x1.5	bowl	4	3.0	0.0410446572	1182	22.12	0	ok (nonfatal input warning)	4,2
+rk52_x1.5	beach_fric	4	5.865	0.5	7366	12.52	0	ok	5,2
+rk33_x1.5	beach_fric	4	5.865	0.5	7366	8.56	0	ok	3,3
+rk42_x2	bowl	4	4.0	0.0410446572	887	3.18	0	ERROR: Mass violation on proc 0 t= 6.120000E+02 local edge 4507 (nonfatal input warning)	4,2
+rk43_x1	beach_fric	4	3.91	0.5	11049	15.78	0	ok	4,3
+rk33_x2	beach_fric	4	7.82	0.5	5524	6.55	0	ok	3,3
+rk33_x2.5	beach_fric	4	9.775	0.5	4419	0.11	0	 negative depth at timestep 27 at elem 424	3,3
+rk52_x2	beach_fric	4	7.82	0.5	5524	9.41	0	ok	5,2
+rk52_x2.5	beach_fric	4	9.775	0.5	4419	7.49	0	ok	5,2
+rk43_x1.5	beach_fric	4	5.865	0.5	7366	10.22	0	ok	4,3
+rk53_x1	beach_fric	4	3.91	0.5	11049	18.49	0	ok	5,3
+rk52_x3	beach_fric	4	11.73	0.5	3683	6.23	0	ok	5,2
+rk43_x2	beach_fric	4	7.82	0.5	5524	7.73	0	ok	4,3
+rk52_x4	beach_fric	4	15.64	0.5	2762	4.72	0	ok	5,2
+rk43_x2.5	beach_fric	4	9.775	0.5	4419	6.22	0	ok	4,3
+rk52_x5	beach_fric	4	19.55	0.5	2210	3.89	0	ok	5,2
+rk52_x6	beach_fric	4	23.46	0.5	1841	0.29	0	ERROR: Mass violation on proc 0 t= 2.768280E+03 local edge 14	5,2
+rk53_x1.5	beach_fric	4	5.865	0.5	7366	12.41	0	ok	5,3
+rk43_x3	beach_fric	4	11.73	0.5	3683	5.13	0	ok	4,3
+rk43_x4	beach_fric	4	15.64	0.5	2762	3.86	0	ok	4,3
+rk43_x5	beach_fric	4	19.55	0.5	2210	0.12	0	ERROR: Mass violation on proc 0 t= 3.128000E+02 local edge 494	4,3
+rk53_x2	beach_fric	4	7.82	0.5	5524	8.96	0	ok	5,3
+rk53_x2.5	beach_fric	4	9.775	0.5	4419	7.08	0	ok	5,3
+rk53_x3	beach_fric	4	11.73	0.5	3683	5.87	0	ok	5,3
+rk53_x4	beach_fric	4	15.64	0.5	2762	4.47	0	ok	5,3
+rk53_x5	beach_fric	4	19.55	0.5	2210	3.65	0	ok	5,3
+rk53_x6	beach_fric	4	23.46	0.5	1841	0.11	0	ERROR: Mass violation on proc 0 t= 3.519000E+02 local edge 707	5,3
+rk11_x1	shinnecock	4	0.5	0.5	86400	494.24	0	ok	1,1
+rk22_x1	shinnecock	4	0.5	0.5	86400	713.48	0	ok	2,2
+rk11_x1.5	shinnecock	4	0.75	0.5	57600	327.65	0	ok	1,1
+rk33_x1	shinnecock	4	0.5	0.5	86400	942.19	0	ok	3,3
+rk32_x1	shinnecock	4	0.5	0.5	86400	944.96	0	ok	3,2
+rk43_x1	shinnecock	4	0.5	0.5	86400	1034.59	0	ok	4,3
+rk11_x2	shinnecock	4	1.0	0.5	43200	245.86	0	ok	1,1
+rk42_x1	shinnecock	4	0.5	0.5	86400	1167.66	0	ok	4,2
+rk22_x1.5	shinnecock	4	0.75	0.5	57600	479.62	0	ok	2,2
+rk53_x1	shinnecock	4	0.5	0.5	86400	1246.41	0	ok	5,3
+rk11_x2.5	shinnecock	4	1.25	0.5	34560	199.05	0	ok	1,1
+rk52_x1	shinnecock	4	0.5	0.5	86400	1399.21	0	ok	5,2
+rk11_x3	shinnecock	4	1.5	0.5	28800	165.44	0	ok	1,1
+rk11_x4	shinnecock	4	2.0	0.5	21600	114.36	0	ERROR: Mass violation on proc 0 t= 3.999800E+04 local edge 7709	1,1
+rk22_x2	shinnecock	4	1.0	0.5	43200	357.30	0	ok	2,2
+rk32_x1.5	shinnecock	4	0.75	0.5	57600	628.16	0	ok	3,2
+rk33_x1.5	shinnecock	4	0.75	0.5	57600	633.74	0	ok	3,3
+rk52_x1	bowl	4	2.0	0.0410446572	1773	40.77	0	ok (nonfatal input warning)	5,2
+rk52_x1.5	bowl	4	3.0	0.0410446572	1182	27.15	0	ok (nonfatal input warning)	5,2
+rk52_x2	bowl	4	4.0	0.0410446572	887	3.86	0	ERROR: Mass violation on proc 0 t= 6.120000E+02 local edge 4507 (nonfatal input warning)	5,2
+rk43_x1.5	shinnecock	4	0.75	0.5	57600	693.35	0	ok	4,3
+rk22_x2.5	shinnecock	4	1.25	0.5	34560	287.94	0	ok	2,2
+rk42_x1.5	shinnecock	4	0.75	0.5	57600	779.68	0	ok	4,2
+rk33_x2	shinnecock	4	1.0	0.5	43200	470.87	0	ok	3,3
+rk32_x2	shinnecock	4	1.0	0.5	43200	476.98	0	ok	3,2
+rk22_x3	shinnecock	4	1.5	0.5	28800	237.45	0	ok	2,2
+rk53_x1.5	shinnecock	4	0.75	0.5	57600	833.04	0	ok	5,3
+rk43_x2	shinnecock	4	1.0	0.5	43200	525.57	0	ok	4,3
+rk22_x4	shinnecock	4	2.0	0.5	21600	182.24	0	ok	2,2
+rk22_x5	shinnecock	4	2.5	0.5	17280	3.75	0	ERROR: Mass violation on proc 0 t= 1.095000E+03 local edge 7709	2,2
+rk33_x1	bowl	4	2.0	0.0410446572	1773	27.02	0	ok (nonfatal input warning)	3,3
+rk33_x1.5	bowl	4	3.0	0.0410446572	1182	17.96	0	ok (nonfatal input warning)	3,3
+rk33_x2	bowl	4	4.0	0.0410446572	887	2.62	0	ERROR: Mass violation on proc 0 t= 6.160000E+02 local edge 4507 (nonfatal input warning)	3,3
+rk52_x1.5	shinnecock	4	0.75	0.5	57600	935.41	0	ok	5,2
+rk33_x2.5	shinnecock	4	1.25	0.5	34560	380.17	0	ok	3,3
+rk32_x2.5	shinnecock	4	1.25	0.5	34560	388.85	0	ok	3,2
+rk42_x2	shinnecock	4	1.0	0.5	43200	584.68	0	ok	4,2
+rk43_x2.5	shinnecock	4	1.25	0.5	34560	432.05	0	ok	4,3
+rk33_x3	shinnecock	4	1.5	0.5	28800	313.58	0	ok	3,3
+rk53_x2	shinnecock	4	1.0	0.5	43200	662.84	0	ok	5,3
+rk32_x3	shinnecock	4	1.5	0.5	28800	313.89	0	ok	3,2
+rk33_x4	shinnecock	4	2.0	0.5	21600	237.52	0	ok	3,3
+rk32_x4	shinnecock	4	2.0	0.5	21600	235.10	0	ok	3,2
+rk42_x2.5	shinnecock	4	1.25	0.5	34560	467.95	0	ok	4,2
+rk52_x2	shinnecock	4	1.0	0.5	43200	702.37	0	ok	5,2
+rk43_x3	shinnecock	4	1.5	0.5	28800	362.91	0	ok	4,3
+rk33_x5	shinnecock	4	2.5	0.5	17280	189.12	0	ok	3,3
+rk33_x6	shinnecock	4	3.0	0.5	14400	1.57	0	ERROR: Mass violation on proc 0 t= 3.900000E+02 local edge 7709	3,3
+rk22_x1	beach_fric	4	3.91	0.5	11049	9.38	0	ok	2,2
+rk32_x5	shinnecock	4	2.5	0.5	17280	190.72	0	ok	3,2
+rk22_x1.5	beach_fric	4	5.865	0.5	7366	6.39	0	ok	2,2
+rk22_x2	beach_fric	4	7.82	0.5	5524	0.12	0	 negative depth at timestep 46 at elem 424	2,2
+rk53_x2.5	shinnecock	4	1.25	0.5	34560	544.22	0	ok	5,3
+rk32_x6	shinnecock	4	3.0	0.5	14400	159.42	0	ok	3,2
+rk43_x4	shinnecock	4	2.0	0.5	21600	292.58	0	ok	4,3
+rk42_x3	shinnecock	4	1.5	0.5	28800	399.27	0	ok	4,2
+rk32_x8	shinnecock	4	4.0	0.5	10800	120.52	0	ok	3,2
+rk43_x1	bowl	4	2.0	0.0410446572	1773	33.79	0	ok (nonfatal input warning)	4,3
+rk43_x1.5	bowl	4	3.0	0.0410446572	1182	22.67	0	ok (nonfatal input warning)	4,3
+rk43_x2	bowl	4	4.0	0.0410446572	887	3.29	0	ERROR: Mass violation on proc 0 t= 6.120000E+02 local edge 4507 (nonfatal input warning)	4,3
+rk43_x5	shinnecock	4	2.5	0.5	17280	225.91	0	ok	4,3
+rk52_x2.5	shinnecock	4	1.25	0.5	34560	572.58	0	ok	5,2
+rk42_x4	shinnecock	4	2.0	0.5	21600	293.45	0	ok	4,2
+rk53_x3	shinnecock	4	1.5	0.5	28800	452.74	0	ok	5,3
+rk43_x6	shinnecock	4	3.0	0.5	14400	186.40	0	ok	4,3
+rk43_x8	shinnecock	4	4.0	0.5	10800	144.01	0	ok	4,3
+rk32_x1	beach_fric	4	3.91	0.5	11049	12.15	0	ok	3,2
+rk32_x1.5	beach_fric	4	5.865	0.5	7366	8.15	0	ok	3,2
+rk32_x2	beach_fric	4	7.82	0.5	5524	6.15	0	ok	3,2
+rk42_x5	shinnecock	4	2.5	0.5	17280	233.01	0	ok	4,2
+rk32_x2.5	beach_fric	4	9.775	0.5	4419	5.02	0	ok	3,2
+rk32_x3	beach_fric	4	11.73	0.5	3683	4.20	0	ok	3,2
+rk32_x4	beach_fric	4	15.64	0.5	2762	0.14	0	ERROR: Mass violation on proc 0 t= 6.568800E+02 local edge 497	3,2
+rk52_x3	shinnecock	4	1.5	0.5	28800	468.35	0	ok	5,2
+rk53_x4	shinnecock	4	2.0	0.5	21600	338.56	0	ok	5,3
+rk42_x6	shinnecock	4	3.0	0.5	14400	194.86	0	ok	4,2
+rk42_x8	shinnecock	4	4.0	0.5	10800	143.96	0	ok	4,2
+rk53_x1	bowl	4	2.0	0.0410446572	1773	39.07	0	ok (nonfatal input warning)	5,3
+rk53_x5	shinnecock	4	2.5	0.5	17280	250.27	0	ok	5,3
+rk53_x1.5	bowl	4	3.0	0.0410446572	1182	26.31	0	ok (nonfatal input warning)	5,3
+rk53_x2	bowl	4	4.0	0.0410446572	887	3.77	0	ERROR: Mass violation on proc 0 t= 6.120000E+02 local edge 4507 (nonfatal input warning)	5,3
+rk52_x4	shinnecock	4	2.0	0.5	21600	346.13	0	ok	5,2
+rk53_x6	shinnecock	4	3.0	0.5	14400	201.85	0	ok	5,3
+rk52_x5	shinnecock	4	2.5	0.5	17280	256.89	0	ok	5,2
+rk53_x8	shinnecock	4	4.0	0.5	10800	152.01	0	ok	5,3
+rk42_x1	beach_fric	4	3.91	0.5	11049	13.85	0	ok	4,2
+rk42_x1.5	beach_fric	4	5.865	0.5	7366	9.00	0	ok	4,2
+rk42_x2	beach_fric	4	7.82	0.5	5524	6.73	0	ok	4,2
+rk42_x2.5	beach_fric	4	9.775	0.5	4419	5.63	0	ok	4,2
+rk42_x3	beach_fric	4	11.73	0.5	3683	4.71	0	ok	4,2
+rk42_x4	beach_fric	4	15.64	0.5	2762	3.55	0	ok	4,2
+rk42_x5	beach_fric	4	19.55	0.5	2210	0.12	0	ERROR: Mass violation on proc 0 t= 3.519000E+02 local edge 494	4,2
+rk52_x6	shinnecock	4	3.0	0.5	14400	202.71	0	ok	5,2
+rk52_x8	shinnecock	4	4.0	0.5	10800	166.84	0	ok	5,2
+rk11_x1	beach_fric	4	3.91	0.5	11049	6.04	0	ok	1,1
+rk11_x1.5	beach_fric	4	5.865	0.5	7366	4.13	0	ok	1,1
+rk11_x2	beach_fric	4	7.82	0.5	5524	0.11	0	 negative depth at timestep 50 at elem 424	1,1
+rk32_dt5	shinnecock	4	5	0.5	8640	0.85	0	ERROR: Mass violation on proc 0 t= 3.000000E+02 local edge 7709	3,2
+gwce_dt3	shinnecock	0	3	0.5	14400	56.73	0	ok	1,1
+gwce_dt4	shinnecock	0	4	0.5	10800	42.53	0	ok	1,1
+rk42_dt5	shinnecock	4	5	0.5	8640	119.76	0	ok	4,2
+rk43_dt5	shinnecock	4	5	0.5	8640	119.77	0	ok	4,3
+rk43_dt6	shinnecock	4	6	0.5	7200	1.05	0	ERROR: Mass violation on proc 0 t= 3.780000E+02 local edge 7709	4,3
+rk42_dt6	shinnecock	4	6	0.5	7200	1.23	0	ERROR: Mass violation on proc 0 t= 4.620000E+02 local edge 7709	4,2
+gwce_dt5	shinnecock	0	5	0.5	8640	34.86	0	ok	1,1
+rk53_dt5	shinnecock	4	5	0.5	8640	142.92	0	ok	5,3
+rk52_dt5	shinnecock	4	5	0.5	8640	143.39	0	ok	5,2
+gwce_dt6	shinnecock	0	6	0.5	7200	28.98	0	ok	1,1
+gwce_dt8	shinnecock	0	8	0.5	5400	21.15	0	ok	1,1
+gwce_dt10	shinnecock	0	10	0.5	4320	17.32	0	ok	1,1
+gwce_dt12	shinnecock	0	12	0.5	3600	14.45	0	ok	1,1
+rk53_dt6	shinnecock	4	6	0.5	7200	105.17	0	ERROR: Mass violation on proc 0 t= 3.892800E+04 local edge 7709	5,3
+rk52_dt6	shinnecock	4	6	0.5	7200	115.21	0	ok	5,2
+rk52_dt8	shinnecock	4	8	0.5	5400	1.01	0	ERROR: Mass violation on proc 0 t= 4.800000E+02 local edge 7709	5,2
+rk62_dt3	shinnecock	4	3	0.5	14400	278.36	0	ok	6,2
+rk63_dt3	shinnecock	4	3	0.5	14400	281.78	0	ok	6,3
+rk54_dt2	shinnecock	4	2	0.5	21600	342.24	0	ok	5,4
+rk82_dt3	shinnecock	4	3	0.5	14400	358.12	0	ok	8,2
+rk63_dt4	shinnecock	4	4	0.5	10800	193.58	0	ok	6,3
+rk62_dt4	shinnecock	4	4	0.5	10800	198.30	0	ok	6,2
+rk54_dt3	shinnecock	4	3	0.5	14400	213.71	0	ok	5,4
+rk82_dt4	shinnecock	4	4	0.5	10800	244.14	0	ok	8,2
+rk63_dt5	shinnecock	4	5	0.5	8640	156.13	0	ok	6,3
+rk62_dt5	shinnecock	4	5	0.5	8640	156.69	0	ok	6,2
+rk54_dt4	shinnecock	4	4	0.5	10800	159.81	0	ok	5,4
+rk63_dt6	shinnecock	4	6	0.5	7200	129.66	0	ok	6,3
+rk62_dt6	shinnecock	4	6	0.5	7200	129.22	0	ok	6,2
+rk63_dt8	shinnecock	4	8	0.5	5400	33.97	0	ERROR: Mass violation on proc 0 t= 1.507200E+04 local edge 7709	6,3
+rk82_dt5	shinnecock	4	5	0.5	8640	193.32	0	ok	8,2
+rk54_dt5	shinnecock	4	5	0.5	8640	127.72	0	ok	5,4
+rk54_dt6	shinnecock	4	6	0.5	7200	1.58	0	ERROR: Mass violation on proc 0 t= 5.820000E+02 local edge 7709	5,4
+rk62_dt8	shinnecock	4	8	0.5	5400	95.60	0	ERROR: Mass violation on proc 0 t= 4.268000E+04 local edge 7638	6,2
+rk82_dt6	shinnecock	4	6	0.5	7200	152.52	0	ok	8,2
+rk82_dt8	shinnecock	4	8	0.5	5400	109.98	0	ERROR: Mass violation on proc 0 t= 4.272000E+04 local edge 7638	8,2

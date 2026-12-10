@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""prep.py CASE_DIR RUN_DIR IM DT [RNDAY]: copy a case and set IM/DT/RNDAY in fort.15."""
+"""prep.py CASE_DIR RUN_DIR IM DT [RNDAY [OUTINT]]: copy a case and set IM/DT/RNDAY
+in fort.15, and optionally the global fort.63/64 output interval OUTINT (seconds)."""
 import re, sys, shutil, pathlib
 src, dst, im, dt = sys.argv[1:5]
 rnday = sys.argv[5] if len(sys.argv) > 5 else None
+outint = sys.argv[6] if len(sys.argv) > 6 else None
 src, dst = pathlib.Path(src), pathlib.Path(dst)
 if dst.exists():
     shutil.rmtree(dst)
@@ -26,6 +28,13 @@ for i, l in enumerate(lines):
         setv(dt, 'DT')
     elif tag == 'RNDAY' and rnday and 'RNDAY' not in done:
         setv(rnday, 'RNDAY')
-need = {'IM', 'DT'} | ({'RNDAY'} if rnday else set())
+    elif outint and tag.startswith(('NOUTGE', 'NOUTGV')):
+        # Global elevation/velocity output every outint seconds
+        f = head.split()
+        nsp = round(float(outint) / float(dt))
+        assert abs(nsp * float(dt) - float(outint)) < 1e-6, 'output interval not a multiple of DT'
+        lines[i] = ' '.join(f[:3] + [str(nsp)]) + '   !' + com
+        done.add(tag[:6])
+need = {'IM', 'DT'} | ({'RNDAY'} if rnday else set()) | ({'NOUTGE', 'NOUTGV'} if outint else set())
 assert need <= done, (need - done)
 (dst / 'fort.15').write_text(''.join(lines))

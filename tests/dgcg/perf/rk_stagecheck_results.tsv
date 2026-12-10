@@ -1,0 +1,46 @@
+rk32_dt15.64	beach_fric	4	15.64	0.5	2762	0.20	0	 negative depth at timestep 42 at elem 424	3,2
+rk42_dt19.55	beach_fric	4	19.55	0.5	2210	0.13	0	 negative depth at timestep 19 at elem 424	4,2
+rk52_dt23.46	beach_fric	4	23.46	0.5	1841	0.47	0	 negative depth at timestep 119 at elem 147	5,2
+rk62_dt19.55	beach_fric	4	19.55	0.5	2210	4.53	0	ok	6,2
+rk82_dt19.55	beach_fric	4	19.55	0.5	2210	8.23	0	ok	8,2
+rk62_dt23.46	beach_fric	4	23.46	0.5	1841	3.79	0	ok	6,2
+rk62_dt31.28	beach_fric	4	31.28	0.5	1381	2.92	0	ok	6,2
+rk62_dt39.1	beach_fric	4	39.1	0.5	1105	0.09	0	ERROR: Mass violation on proc 0 t= 4.301000E+02 local edge 494	6,2
+rk32_dt4	bowl	4	4	0.0410446572	887	14.62	0	ok (nonfatal input warning)	3,2
+rk82_dt23.46	beach_fric	4	23.46	0.5	1841	8.23	0	ok	8,2
+rk42_dt4	bowl	4	4	0.0410446572	887	18.28	0	ok (nonfatal input warning)	4,2
+rk52_dt4	bowl	4	4	0.0410446572	887	21.98	0	ok (nonfatal input warning)	5,2
+rk82_dt31.28	beach_fric	4	31.28	0.5	1381	5.97	0	ERROR: Mass violation on proc 0 t= 4.169624E+04 local edge 717	8,2
+rk62_dt4	bowl	4	4	0.0410446572	887	25.65	0	ok (nonfatal input warning)	6,2
+rk32_dt5	bowl	4	5	0.0410446572	709	11.48	0	ok (nonfatal input warning)	3,2
+rk42_dt5	bowl	4	5	0.0410446572	709	14.20	0	ok (nonfatal input warning)	4,2
+rk82_dt4	bowl	4	4	0.0410446572	887	33.51	0	ok (nonfatal input warning)	8,2
+rk32_dt6	bowl	4	6	0.0410446572	591	9.48	0	ok (nonfatal input warning)	3,2
+rk32_dt8	bowl	4	8	0.0410446572	443	1.36	0	ERROR: Mass violation on proc 0 t= 5.680000E+02 local edge 8803 (nonfatal input warning)	3,2
+rk52_dt5	bowl	4	5	0.0410446572	709	16.99	0	ok (nonfatal input warning)	5,2
+rk42_dt6	bowl	4	6	0.0410446572	591	11.74	0	ok (nonfatal input warning)	4,2
+rk62_dt5	bowl	4	5	0.0410446572	709	19.76	0	ok (nonfatal input warning)	6,2
+rk52_dt6	bowl	4	6	0.0410446572	591	14.03	0	ok (nonfatal input warning)	5,2
+rk42_dt8	bowl	4	8	0.0410446572	443	8.81	0	ok (nonfatal input warning)	4,2
+rk82_dt5	bowl	4	5	0.0410446572	709	25.71	0	ok (nonfatal input warning)	8,2
+rk62_dt6	bowl	4	6	0.0410446572	591	16.29	0	ok (nonfatal input warning)	6,2
+rk52_dt8	bowl	4	8	0.0410446572	443	10.39	0	ok (nonfatal input warning)	5,2
+rk62_dt8	bowl	4	8	0.0410446572	443	12.08	0	ok (nonfatal input warning)	6,2
+rk82_dt6	bowl	4	6	0.0410446572	591	20.65	0	ok (nonfatal input warning)	8,2
+rk82_dt8	bowl	4	8	0.0410446572	443	15.08	0	ok (nonfatal input warning)	8,2
+rk82_dt10	bowl	4	10	0.0410446572	355	12.55	0	ok (nonfatal input warning)	8,2
+rk82_dt12	bowl	4	12	0.0410446572	296	10.45	0	ok (nonfatal input warning)	8,2
+rk32_dt5	shinnecock	4	5	0.5	8640	0.92	0	ERROR: Mass violation on proc 0 t= 3.000000E+02 local edge 7709	3,2
+rk42_dt6	shinnecock	4	6	0.5	7200	1.24	0	ERROR: Mass violation on proc 0 t= 4.620000E+02 local edge 7709	4,2
+rk52_dt8	shinnecock	4	8	0.5	5400	1.26	0	ERROR: Mass violation on proc 0 t= 4.800000E+02 local edge 7709	5,2
+rk162_dt12	shinnecock	4	12	0.5	3600	93.21	0	ERROR: Mass violation on proc 0 t= 2.668800E+04 local edge 7638	16,2
+rk62_dt8	shinnecock	4	8	0.5	5400	102.29	0	ok	6,2
+rk82_dt8	shinnecock	4	8	0.5	5400	127.28	0	ok	8,2
+rk122_dt10	shinnecock	4	10	0.5	4320	133.04	0	ok	12,2
+rk62_dt10	shinnecock	4	10	0.5	4320	41.69	0	 negative depth at timestep 2207 at elem 4988	6,2
+rk102_dt8	shinnecock	4	8	0.5	5400	154.01	0	ok	10,2
+rk122_dt12	shinnecock	4	12	0.5	3600	69.89	0	ERROR: Mass violation on proc 0 t= 2.739600E+04 local edge 7638	12,2
+rk82_dt10	shinnecock	4	10	0.5	4320	97.09	0	ok	8,2
+rk82_dt12	shinnecock	4	12	0.5	3600	3.22	0	ERROR: Mass violation on proc 0 t= 1.656000E+03 local edge 7608	8,2
+rk102_dt10	shinnecock	4	10	0.5	4320	116.39	0	ok	10,2
+rk102_dt12	shinnecock	4	12	0.5	3600	72.84	0	ERROR: Mass violation on proc 0 t= 3.394800E+04 local edge 7638	10,2

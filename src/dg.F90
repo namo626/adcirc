@@ -554,6 +554,17 @@ CONTAINS
       DIM = 2
       RK_STAGE = 1
       RK_ORDER = 1
+      ! ADCIRC_DG_RK="stages,order" selects an SSP RK scheme from RK_TIME
+      ! (e.g. "3,3"); default forward Euler.
+      block
+         character(len=16) :: v
+         integer :: st
+         call get_environment_variable('ADCIRC_DG_RK', v, status=st)
+         if (st == 0 .and. len_trim(v) > 0) then
+            read (v, *) RK_STAGE, RK_ORDER
+            if (myproc == 0) write (*, '(a,i2,a,i2)') ' DG: SSP RK stages', RK_STAGE, ' order', RK_ORDER
+         end if
+      end block
       NRK = RK_STAGE
       PADAPT = 0
       PL = 1
