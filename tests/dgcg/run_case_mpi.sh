@@ -28,7 +28,7 @@ read -ra mpirun <<< "${MPIRUN:-mpirun}"  # may include options, e.g. "mpirun --o
 
 rm -rf "$run_dir"
 mkdir -p "$run_dir"
-cp "$case_dir"/fort.1[345] "$run_dir"/ 2>/dev/null || true
+cp "$case_dir"/fort.1[345] "$case_dir"/fort.2[0-9]* "$run_dir"/ 2>/dev/null || true  # mesh, control, met forcing
 
 echo "running $name on $np ranks in $run_dir"
 start=$(date +%s)

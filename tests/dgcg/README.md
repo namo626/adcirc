@@ -40,12 +40,82 @@ from [adcirc-testsuite](https://github.com/adcirc/adcirc-testsuite).
 | `shinnecock` | testsuite `adcirc_shinnecock_inlet` | real mesh with tidal flats | hybrid nonlinear (as in the suite) |
 | `rain_basin` | generated | constant rain (`IM=5`, 100 mm/hr, 1 h) on a closed 2 km × 1 km basin whose east half is dry land (bed from 1 m below to 1 m above datum). Exact: V(t) = V(0) + R A t, local residuals at round-off | quadratic 0.0025 |
 | `rain_plane` | generated | rain on a dry 200 m plane (slope 0.005) draining over a ramp into a closed reservoir; kinematic-wave solution h = min(R t, (R x/α)^{3/5}), α = √S₀/n on the plane | Manning n = 0.03 (fort.13) |
+| `katrina` | testsuite `adcirc_katrina-2d` (only fort.15 committed) | real storm: western North Atlantic / Gulf mesh (8303 nodes), NWS=12 OWI wind and pressure, 8 tidal constituents on the open boundary, Coriolis, IBTYPE 20/21 coastline, 14 days | quadratic, Cd 0.0025 |
+| `irene` | testsuite `adcirc_irene_holland_new` (only fort.15 committed; fort.14 needs a fix, see below) | real storm in a closed basin (Pamlico/Albemarle Sounds, 1069 nodes): NWS=8 Holland vortex, no open boundary, so volume is exactly constant; wind-driven drying of up to 17% of the nodes, 9 days | Manning n = 0.012 (fort.13) |
 
 Changes to `shinnecock` relative to the suite: `IM=4`, `NTIP=0` and `NTIF=0`
 (the DG path has no tidal potential term), `NRAMP=1` with `DRAMP=0.5`,
 hot-start output off, and `DT` 3.0→0.5 s. The smallest inlet element has
 h/c ≈ 2.3 s, so the suite's 3 s step is far above the explicit P1 DG limit;
 it blows up within 200 s.
+
+## Storm cases (`katrina`, `irene`)
+
+Only the edited fort.15 files are committed. Copy the remaining files from
+the testsuite directory into `cases/katrina` or `cases/irene`. For Katrina these
+are fort.14, fort.22 and fort.217/218/221-224. The fort.2xx files are Git LFS,
+so take them from the LFS media URL
+(`https://media.githubusercontent.com/media/adcirc/adcirc-testsuite/main/adcirc/adcirc_katrina-2d/fort.221`
+etc.); the plain raw URL gives a 130-byte pointer. For Irene they are fort.13,
+fort.14 and fort.22. `run_case.sh` and `run_case_mpi.sh` now copy `fort.2*`
+(met forcing) along with fort.13/14/15.
+
+Changes relative to the suite:
+
+- `katrina`: `IM` 511112→511114, `DTDP` 20→10 s (the smallest element has
+  h/c ≈ 37 s, using depth + 3 m), `NTIP` 1→0 with `NTIF=0`, ASCII global
+  output every hour. The suite's fort.22 starts with 48 blank 3-hour snaps,
+  so the first 6 days are tide-only and the Mississippi landfall is near
+  day 10.5.
+- `irene`: `IM` 513113→513114, `ICS` 22→2, ASCII global output every hour.
+  `DTDP` stays at 5 s (estimated limit about 16 s). ICS=22 (Mercator) is not
+  supported by the DG solver: `PREP_DG` treats any `ICS /= 1` as CPP
+  (`SFAC = cos φ0 / cos(Y/R)`), whereas CG momentum uses the ICS 20-24
+  metric factors (`SFCT`, `SFCX`, `SFCY`, `SFMY`). DG continuity and CG momentum
+  would then disagree.
+- **Irene fort.14 fix.** The testsuite mesh splits its mainland boundary
+  into IBTYPE 0 segments that are joined end to end (segment 3 ends at node 356,
+  where segment 6 starts, and four more junctions like it). Each segment
+  gives its end node a one-sided normal, and the segment read last wins. At
+  node 356 the no-normal-flow condition then blocks only one of the two
+  edges. A spurious local mode grows by about 5× every 75 s and saturates near
+  0.2 m. This happens in **stock GWCE as well**. adcprep orders the segments
+  differently, so serial and MPI disagree there by 0.09 m after 1 h (also in
+  GWCE). Merging each segment whose last node is the first node of another
+  segment of the same type into one segment fixes both: serial and 4 ranks
+  then match to 1e-16, and the mode is gone. Katrina's 44 segments share no
+  endpoints.
+
+Results (2026-12-10, build of `76cb782`):
+
+| Run | Wall time | max \|global err\|/V0 | max \|r_K\|/A_K | Serial vs MPI (fort.63 / fort.64) |
+|---|---|---|---|---|
+| `katrina` serial | 1771 s | 1.3e-14 | 4.8e-16 m | — |
+| `katrina` 16 ranks | 187 s | 1.7e-15 | 4.8e-16 m | 2.1e-2 m / 1.0e-3 m/s |
+| `katrina`, NTIP=1, 16 ranks | 231 s | 1.8e-15 | 4.7e-16 m | — |
+| `irene` serial | 345 s | 6.6e-15 | 2.3e-16 m | — |
+| `irene` 4 ranks | 124 s | 1.5e-15 | 2.3e-16 m | 1e-12 / 1e-11 (ASCII precision) |
+
+- Katrina against stock GWCE (same inputs, `IM=511112`, DTDP 20 s, 8 ranks).
+  This is a sanity check, not a target. In the northern Gulf
+  (92-86°W, 28.5-31°N) the peak surge is 3.52 m with DG and 3.65 m with GWCE,
+  at the same node (Bay St. Louis), and the peak times agree to within 1 h. For
+  nodes whose GWCE peak is above 1 m, the DG peak is 0.10 m lower on average.
+  With NTIP=1 the Gulf peak is 3.59 m vs 3.69 m. The tidal potential changes the
+  DG solution by 0.09 m rms and does not change the DG-GWCE agreement (0.127 vs
+  0.131 m rms over all nodes and times). This is the first run of `TiP2` under
+  DG. Open item: at a few Gulf of Maine bay heads (Penobscot Bay, Boston
+  Harbor) the DG tidal peaks are 1.2-1.9 m lower than GWCE's (2.3 m vs
+  3.5-4.2 m). It is not yet clear which is closer to the truth.
+- Katrina serial vs 16 ranks: the difference is 1e-15 at 1 h. It first rises at
+  1 m-depth land-boundary nodes (Jamaica, Cuba, Hispaniola, Mississippi coast),
+  grows about 100× per hour for the first few hours, then saturates near 3e-4 m/s
+  and 2 cm. No wet/dry mismatches. This looks like round-off flipping a
+  threshold branch at very shallow nodes, not a structural difference. Which
+  branch it is has not been determined.
+- Irene against GWCE (both with the fixed mesh and ICS=2): peak 3.37 vs 3.41 m,
+  minimum −3.36 vs −3.63 m (setdown), 0.07 m rms over all nodes and times. At
+  most 179 nodes are dry with DG (159 with GWCE), around day 6.6.
 
 ## Rain
 

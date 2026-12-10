@@ -187,8 +187,19 @@ python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4
 - Meteorological forcing works with DG: `Mom_Eqs_New_NC` adds atmospheric
   pressure (`PR2`) to the DG pressure gradient, and wind stress enters as in
   GWCE (tested with NWS=8 and NWS=12). Tidal potential (`TiP2`) is added the same
-  way but has not been tested with DG, so the test cases use `NTIP=0`. Boundary
-  type 52 is unsupported.
+  way. It has been run once (`katrina` with NTIP=1, see the README) and agreed
+  with GWCE as well as NTIP=0 did. The committed cases still use `NTIP=0`.
+  Boundary type 52 is unsupported. Weir and barrier edges (IBTYPE 3/13/23,
+  4/24, 5/25) are put into edge lists in `dg.F90`, but `dg_integration.F90` has
+  no flux routine for them.
+- Coordinates: DG supports only ICS=1 and ICS=2. `PREP_DG` applies the CPP
+  factor `cos φ0 / cos(Y/R)` whenever `ICS /= 1`, so ICS 20-24 (whose CG
+  momentum uses different metric factors) make DG continuity and CG momentum
+  inconsistent.
+- Meshes whose land segments join end to end (one segment's last node is the
+  next one's first) give the junction node a one-sided normal. That excites a
+  growing local mode and makes serial and MPI differ, in stock GWCE as well
+  (testsuite Irene mesh). Merge such segments; see the README storm cases.
 - Natural land boundaries (IBTYPE 20/21) depend on the GWCE to impose zero normal
   flow, so with `DG_CONT` momentum left the normal velocity free. Wind then drove
   flow into walls at nodes whose edges are all land edges until it blew up
