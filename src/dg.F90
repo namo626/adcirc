@@ -19,7 +19,7 @@ MODULE DG
    public :: edgeq, nfeds, qtratio
    public :: nfedn, fluxtype, jumpX, jumpY
    public :: ocean_p_mode, ob_noadv, trace_node, front_noadv, front_node
-   public :: lim_skip_front, lim_wet_only, lim_noflat_tol, lim_noflat_keep
+   public :: lim_skip_front, lim_wet_only, lim_noflat_tol, lim_noflat_keep, lim_mode
    public :: adv_upwind
 
    ! EXPERIMENT (ADCIRC_DG_OCEANP): how the momentum pressure gradient treats
@@ -45,6 +45,14 @@ MODULE DG
    !   (front flag computed in SLOPELIMITER from the current NOFF).
    !   ADCIRC_DG_LIMWETONLY=1: vertex bounds from wet neighbour elements only.
    logical :: lim_skip_front = .false., lim_wet_only = .false.
+   ! EXPERIMENT (ADCIRC_DG_LIMITER): which wet elements the slope limiter acts on.
+   !   0 'all' (default): every wet element.
+   !   1 'front': only elements with a front node; fully wet elements keep their
+   !     unlimited slope. Conflicts with ADCIRC_DG_LIMSKIPFRONT=1 (nothing would be
+   !     limited), which is rejected at start-up.
+   !   2 'off': no limiting at all. ADCIRC_DG_LIMSKIPFRONT, ADCIRC_DG_LIMWETONLY and
+   !     the front slope floor (lim_noflat_tol) then have no effect.
+   integer :: lim_mode = 0
    ! Slope floor for front elements (a vertex is a node that belongs to both wet and
    ! dry elements, from the current NOFF): if limiting would cut the max vertex
    ! deviation below lim_noflat_tol times its unlimited value, the element keeps
@@ -554,6 +562,32 @@ CONTAINS
       DIM = 2
       RK_STAGE = 1
       RK_ORDER = 1
+      ! EXPERIMENT (ADCIRC_DG_RK=stages,order, e.g. 3,2): SSP Runge-Kutta for the DG
+      ! continuity step instead of forward Euler. Accepted pairs are those RK_TIME
+      ! defines: (1,1), (s>=2,2), (3..8,3), (5..8,4). The mass check needs NRK=1.
+      ! Boundary forcing (fort.19/20, ocean and flux edges) is evaluated at the
+      ! start of the step in every stage; only the ramp follows the stage time.
+      block
+         character(len=16) :: v
+         integer :: st, ios
+         logical :: ok
+         call get_environment_variable('ADCIRC_DG_RK', v, status=st)
+         if (st == 0 .and. len_trim(v) > 0) then
+            read (v, *, iostat=ios) RK_STAGE, RK_ORDER
+            ok = (ios == 0)
+            if (ok) ok = (RK_STAGE == 1 .and. RK_ORDER == 1) .or. &
+                         (RK_ORDER == 2 .and. RK_STAGE >= 2) .or. &
+                         (RK_ORDER == 3 .and. RK_STAGE >= 3 .and. RK_STAGE <= 8) .or. &
+                         (RK_ORDER == 4 .and. RK_STAGE >= 5 .and. RK_STAGE <= 8)
+            if (.not. ok) then
+               write (*, *) 'ERROR: ADCIRC_DG_RK must be stages,order with (1,1), (s>=2,2), ', &
+                  '(3..8,3) or (5..8,4); got ', trim(v)
+               stop
+            end if
+            if (myproc == 0) write (*, '(a,i2,a,i2)') ' INFO: DG continuity uses SSPRK stages', &
+               RK_STAGE, ' order', RK_ORDER
+         end if
+      end block
       NRK = RK_STAGE
       PADAPT = 0
       PL = 1

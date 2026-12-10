@@ -104,9 +104,9 @@ Results (2026-12-10, build of `76cb782`):
   With NTIP=1 the Gulf peak is 3.59 m vs 3.69 m. The tidal potential changes the
   DG solution by 0.09 m rms and does not change the DG-GWCE agreement (0.127 vs
   0.131 m rms over all nodes and times). This is the first run of `TiP2` under
-  DG. Open item: at a few Gulf of Maine bay heads (Penobscot Bay, Boston
-  Harbor) the DG tidal peaks are 1.2-1.9 m lower than GWCE's (2.3 m vs
-  3.5-4.2 m). It is not yet clear which is closer to the truth.
+  DG. The Gulf of Maine tidal peaks were up to 1.9 m lower with DG than with
+  GWCE. That turned out to be mostly GWCE over-predicting; see "Tides on the
+  Katrina mesh" below.
 - Katrina serial vs 16 ranks: the difference is 1e-15 at 1 h. It first rises at
   1 m-depth land-boundary nodes (Jamaica, Cuba, Hispaniola, Mississippi coast),
   grows about 100× per hour for the first few hours, then saturates near 3e-4 m/s
@@ -116,6 +116,62 @@ Results (2026-12-10, build of `76cb782`):
 - Irene against GWCE (both with the fixed mesh and ICS=2): peak 3.37 vs 3.41 m,
   minimum −3.36 vs −3.63 m (setdown), 0.07 m rms over all nodes and times. At
   most 179 nodes are dry with DG (159 with GWCE), around day 6.6.
+
+### Tides on the Katrina mesh (2026-12-10)
+
+The question was why DG's tide on the Katrina mesh is smaller than GWCE's in
+the shelf seas. Setup: tide only (NWS=0, NTIP=1, 8 constituents on the
+boundary), 45 days. ADCIRC harmonic analysis of elevation (fort.53) ran over
+days 15-45 for Q1, O1, K1, N2, M2 and S2. P1 and K2 can't be separated from
+K1 and S2 in 30 days, so they were left out. The results were compared with
+NOAA CO-OPS harmonic constants at the nearest mesh node. The inputs are made
+from the testsuite fort.15 by these edits: NWS=0, so the WTIMINC line and the
+NOUTW/NSTAW/NOUTGW lines are removed (ADCIRC doesn't read them when NWS=0);
+RNDY=45; `THAS THAF NHAINC FMV = 15 45 <300 s in steps> 0`;
+`NHASE NHASV NHAGE NHAGV = 0 0 1 0`.
+
+M2 amplitude (m) and Greenwich phase (deg):
+
+| Station | NOAA | GWCE (DT 20 s) | DG (DT 10 s) |
+|---|---|---|---|
+| Eastport ME | 2.65 / 98 | 3.20 / 38 | 2.85 / 63 |
+| Bar Harbor ME | 1.57 / 92 | 1.67 / 38 | 1.51 / 60 |
+| Portland ME | 1.38 / 102 | 1.61 / 49 | 1.44 / 70 |
+| Boston MA | 1.37 / 109 | 2.10 / 56 | 1.74 / 74 |
+| Atlantic City NJ | 0.58 / 356 | 0.58 / 355 | 0.55 / 359 |
+| Charleston SC | 0.77 / 10 | 0.69 / 6 | 0.66 / 357 |
+| Bermuda | 0.37 / 359 | 0.36 / 357 | 0.35 / 358 |
+
+- **In the Gulf of Maine both models are too large and too early, and DG is
+  closer to the observations in amplitude and phase.** On this coarse mesh
+  (smallest element about 4.6 km) GWCE over-amplifies the near-resonant
+  semidiurnal tide. In the Gulf of Maine (>100 m deep), DG's M2 is 0.84 of
+  GWCE's and 16° later. Elsewhere the two agree: 0.96-0.99 in amplitude and
+  within 1.5° in phase. The phase reference is correct, because stations fed
+  directly from the open boundary match NOAA (Atlantic City, Bermuda).
+- K1 is about 0.74 of observed at the median station in both models, so that
+  error comes from the boundary forcing or the mesh, not the solver.
+- Time stepping is not the cause:
+  - DG with DT 5 s instead of 10 s: M2 changes by less than 0.1% everywhere.
+  - DG with SSP(3,2) (`ADCIRC_DG_RK=3,2`) instead of forward Euler: also less
+    than 0.1%.
+  - GWCE with DT 10 s instead of 20 s: also less than 0.1%.
+
+  The difference is in the spatial discretization.
+- The slope limiter is active nearly everywhere (`ADCIRC_DG_LIMCOUNT=1`, 3
+  tide-only days, serial). The median element is limited on 83% of steps,
+  with a median vertex change of 0.55 mm. In the Gulf of Maine (>100 m) it is
+  46% of steps and 0.8 mm; in the deep Atlantic, 51% and 0.2 mm.
+- The limiter can't be switched off to measure its share of the difference.
+  `ADCIRC_DG_LIMITER=front` and `off` both blow up within 6.5 h, with forward
+  Euler and with SSP(3,2) alike. The blow-up starts on the steep south coast of
+  Hispaniola (node 5798, 85 m deep next to a 1 m node), away from any wet/dry
+  front. Unlimited P1 DG coupled to CG momentum is unstable at steep coastal
+  bathymetry here.
+- Next step: a synthetic near-resonant gulf with an exact solution (not yet
+  in `gen_cases.py`). It would measure the error of the spatial discretization
+  and the limiter against refinement. `annulus` is far from resonance, so it
+  can't show this.
 
 ## Rain
 
@@ -270,6 +326,25 @@ The following environment variables are read at the first time step
   floor); this was tested and does not fix the spikes.
 - `ADCIRC_DG_LIMWETONLY=1` (**experimental**, not recommended): the limiter's
   vertex bounds use only wet neighbour elements.
+- `ADCIRC_DG_LIMITER=all|front|off` (**experimental**). This sets which wet
+  elements the slope limiter acts on. `all` is the default. `front` limits only
+  front elements (the complement of `LIMSKIPFRONT`), and the `LIMNOFLAT` floor
+  still applies there. Combining `front` with `LIMSKIPFRONT=1` would limit
+  nothing, so that combination is rejected at start-up. `off` skips the
+  limiter, and the other limiter options then have no effect. Both `front` and
+  `off` are **unstable** on the Katrina mesh, with forward Euler and with
+  SSP(3,2) alike (see "Tides on the Katrina mesh").
+- `ADCIRC_DG_LIMCOUNT=1` (serial only; ignored under MPI) writes
+  `dg_limiter_count.txt` at the last step. For each element it gives how many
+  limiter calls (one per RK stage) changed its slope, the fraction of all calls,
+  and the mean of the largest vertex change. Nothing is written if the run
+  aborts before the last step.
+- `ADCIRC_DG_RK=stages,order` (**experimental**) uses SSP Runge–Kutta for the DG
+  continuity step instead of forward Euler (1,1). Accepted pairs: (s≥2, 2),
+  (3–8, 3), (5–8, 4). Anything else is rejected at start-up. The mass check
+  needs NRK = 1. Caveat: every stage evaluates boundary forcing (fort.19/20,
+  ocean and flux edges) at the start of the step, and only the ramp follows
+  the stage time. So for forced runs the scheme is still first order in time.
 - `ADCIRC_DG_TRACENODE=N` prints to stdout, every step, the advection,
   pressure and jump contributions to node N's momentum update, its velocity,
   and the depths and wet flags of its elements (lines starting with `TRACE`).

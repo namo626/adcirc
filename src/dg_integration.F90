@@ -2,7 +2,7 @@
 module dg_integration
    use mod_sizes, only: MNE, myproc
    use NodalAttributes, only: GeoidOffset, LoadGeoidOffset
-   use global, only: noff, nodecode, uu1, vv1, qtime1, uu2, vv2, dtdp, nodes_lg
+   use global, only: noff, nodecode, uu1, vv1, qtime1, uu2, vv2, dtdp, nodes_lg, NT
    use mesh, only: NM
    use DG, only: ZE, RHS_ZE, NEDSD, NEDEL, ATVD, BTVD, DTVD, NEEDN, QNPH_DG, QNAM_DG, &
                  NFEDN, WDFLG, COSNX, SINNX, XLEN, MAX_BOA_DT, neled, hb, nedno, u_modal, &
@@ -11,7 +11,7 @@ module dg_integration
                  bath, dbathdx, dbathdy, sfac_elem, nrk, leq, nieds, nleq, prep_DG, &
                  nodal_to_modal, modal_to_nodal, ze_nodal, dg_basis, ocean_p_mode, &
                  ob_noadv, trace_node, front_noadv, front_node, adv_upwind, lim_skip_front, lim_wet_only, &
-                 lim_noflat_tol, lim_noflat_keep
+                 lim_noflat_tol, lim_noflat_keep, lim_mode
    use ADC_CONSTANTS, only: G
 #ifdef CMPI
    use mpi_f08, only: MPI_Send, MPI_INTEGER, MPI_Barrier, MPI_Abort, MPI_Finalize, &
@@ -25,6 +25,14 @@ module dg_integration
    real(sz) :: etratio, rampdg
    real(8) :: dg_time = 0.d0
       !! Model time (s) of the current DG step, for diagnostics
+   ! Limiter-activity diagnostic (ADCIRC_DG_LIMCOUNT=1, serial): per element, the
+   ! number of limiter calls (one per RK stage) in which SLOPELIMITER changed its
+   ! slope (modes 2-3), written to dg_limiter_count.txt at the last step (not
+   ! written if the run aborts earlier).
+   logical :: lim_count_on = .false.
+   integer, allocatable :: lim_count(:)
+   real(8), allocatable :: lim_dev_sum(:)
+      !! Sum over steps of the max vertex change made by the limiter (m)
    integer :: trace_target = 0
       !! Local trace node; trace_node is set to it once dg_time >= trace_start
    real(8) :: trace_start = -huge(1.d0)
@@ -156,6 +164,46 @@ contains
             if (st == 0 .and. len_trim(v) > 0) read (v, *) lim_noflat_tol
             call get_environment_variable('ADCIRC_DG_LIMNOFLAT_KEEP', v, status=st)
             if (st == 0) lim_noflat_keep = (trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_LIMITER', v, status=st)
+            if (st == 0 .and. len_trim(v) > 0) then
+               select case (trim(v))
+               case ('all')
+                  lim_mode = 0
+               case ('front')
+                  lim_mode = 1
+               case ('off')
+                  lim_mode = 2
+               case default
+                  write (*, *) 'ERROR: ADCIRC_DG_LIMITER must be all, front or off, got ', trim(v)
+                  stop
+               end select
+            end if
+            if (lim_mode == 1 .and. lim_skip_front) then
+               ! 'front' limits only front elements and LIMSKIPFRONT skips exactly
+               ! those, so together they would silently turn the limiter off.
+               write (*, *) 'ERROR: ADCIRC_DG_LIMITER=front conflicts with ', &
+                  'ADCIRC_DG_LIMSKIPFRONT=1 (no element would be limited); ', &
+                  'use ADCIRC_DG_LIMITER=off for that'
+               stop
+            end if
+            if (myproc == 0 .and. lim_mode /= 0) then
+               if (lim_mode == 1) write (*, *) 'INFO: DG slope limiter on front elements only'
+               if (lim_mode == 2) write (*, *) 'INFO: DG slope limiter off'
+               if (lim_mode == 2 .and. (lim_skip_front .or. lim_wet_only)) write (*, *) &
+                  'INFO: ADCIRC_DG_LIMSKIPFRONT/LIMWETONLY have no effect with the limiter off'
+            end if
+            call get_environment_variable('ADCIRC_DG_LIMCOUNT', v, status=st)
+            lim_count_on = (st == 0 .and. trim(v) == '1')
+#ifdef CMPI
+            if (lim_count_on .and. myproc == 0) write (*, *) &
+               'INFO: ADCIRC_DG_LIMCOUNT is serial only; ignored under MPI'
+            lim_count_on = .false.
+#endif
+            if (lim_count_on) then
+               allocate (lim_count(MNE), lim_dev_sum(MNE))
+               lim_count = 0
+               lim_dev_sum = 0.d0
+            end if
             call get_environment_variable('ADCIRC_DG_ADVUPWIND', v, status=st)
             if (st == 0 .and. len_trim(v) > 0) then
                select case (trim(v))
@@ -340,6 +388,7 @@ contains
       call jump_EDGE_HYDRO(1)
 
       if (mb_on) call mass_check_end(IT, real(IT, 8)*DTDP)
+      if (lim_count_on .and. IT == NT) call lim_count_write(IT)
 
 !.....Zero out the RK stage arrays
       do KK = 2, NRK + 1
@@ -376,6 +425,21 @@ contains
       end if
 
    end subroutine DG_HYDRO_TIMESTEP
+
+   subroutine lim_count_write(IT)
+      !! Write the limiter-activity counts (ADCIRC_DG_LIMCOUNT=1) to dg_limiter_count.txt.
+      integer, intent(in) :: IT
+      integer :: u, j
+      open (newunit=u, file='dg_limiter_count.txt', status='replace', action='write')
+      write (u, '(a,i10,a,i10,a,i2)') '# steps ', IT, '  limiter calls (steps*NRK) ', IT*NRK, &
+         '  lim_mode ', lim_mode
+      write (u, '(a)') '# elem n_limited fraction_of_calls mean_max_vertex_change_when_limited(m)'
+      do j = 1, MNE
+         write (u, '(i9,i10,f9.5,es12.4)') j, lim_count(j), real(lim_count(j), 8)/(IT*NRK), &
+            lim_dev_sum(j)/max(1, lim_count(j))
+      end do
+      close (u)
+   end subroutine lim_count_write
 
    subroutine nan_check(it, irk, stage, where)
       !! Abort with the state of the first element whose elevation modes in
@@ -1967,6 +2031,8 @@ contains
             NP = MNP
             NE = MNE
 
+            if (lim_mode == 2) return ! ADCIRC_DG_LIMITER=off
+
             allocate (ZE_MIN1(NP), ZE_MAX1(NP), QX_MIN1(NP))
             allocate (QY_MIN1(NP), QY_MAX1(NP), QX_MAX1(NP))
             allocate (FRONT_L(NP))
@@ -2111,6 +2177,11 @@ contains
                simd4: do i = block_start, block_end
                   jj = i - block_start + 1
                   IF(noff(I).EQ.1) then ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
+                  ! ADCIRC_DG_LIMITER=front: fully wet elements (no front node) keep
+                  ! their unlimited slope.
+                  if (lim_mode == 1) then
+                     if (FRONT_L(NM(I, 1)) + FRONT_L(NM(I, 2)) + FRONT_L(NM(I, 3)) == 0.d0) cycle
+                  end if
                   if (lim_skip_front) then
                      if (FRONT_L(NM(I, 1)) + FRONT_L(NM(I, 2)) + FRONT_L(NM(I, 3)) > 0.d0) cycle
                   end if
@@ -2141,6 +2212,23 @@ contains
                   ZE(3, I, IRK + 1) = -.5d0*ZEVERTEX(jj, 1) + .5d0*ZEVERTEX(jj, 2)
                   endif
                end do simd4
+
+               if (lim_count_on) then
+                  ! Max vertex change made by the limiter (the mean, mode 1, never changes)
+                  do i = block_start, block_end
+                     if (noff(I) /= 1) cycle
+                     jj = i - block_start + 1
+                     dev_lim = 0.d0
+                     do k = 1, 3
+                        dev_lim = max(dev_lim, abs(PHI_CORNER(2, k, 1)*(ZE(2, I, IRK + 1) - ZEC(jj, 2)) &
+                                                   + PHI_CORNER(3, k, 1)*(ZE(3, I, IRK + 1) - ZEC(jj, 3))))
+                     end do
+                     if (dev_lim > 1.d-12) then
+                        lim_count(I) = lim_count(I) + 1
+                        lim_dev_sum(I) = lim_dev_sum(I) + dev_lim
+                     end if
+                  end do
+               end if
 
             end do
 

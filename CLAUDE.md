@@ -179,7 +179,11 @@ python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4
   that the limiter would nearly flatten keep their unlimited slope
   (`lim_noflat_tol` in `dg.F90`, default 0.1). Flattening them removes the
   pressure gradient and lets advection run away at draining nodes.
-  `ADCIRC_DG_LIMNOFLAT=-1` restores the original limiter.
+  `ADCIRC_DG_LIMNOFLAT=-1` restores the original limiter. The limiter is also
+  what keeps the scheme stable in fully wet water. `ADCIRC_DG_LIMITER=front|off`
+  blows up on the Katrina mesh at steep coastal bathymetry, even with SSPRK
+  (`ADCIRC_DG_RK=3,2`). `ADCIRC_DG_LIMCOUNT=1` (serial) counts how often each
+  element is limited.
 - Frictionless wet/dry runs are a stress test: the front-spike and
   open-boundary instabilities disappear with quadratic friction (`beach_fric`).
 - Linear DG continuity follows `NOLIFA=0`, not `NOLICAT` (the DG-SWEM
