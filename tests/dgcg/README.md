@@ -41,6 +41,7 @@ from [adcirc-testsuite](https://github.com/adcirc/adcirc-testsuite).
 | `rain_basin` | generated | constant rain (`IM=5`, 100 mm/hr, 1 h) on a closed 2 km × 1 km basin whose east half is dry land (bed from 1 m below to 1 m above datum). Exact: V(t) = V(0) + R A t, local residuals at round-off | quadratic 0.0025 |
 | `rain_plane` | generated | rain on a dry 200 m plane (slope 0.005) draining over a ramp into a closed reservoir; kinematic-wave solution h = min(R t, (R x/α)^{3/5}), α = √S₀/n on the plane | Manning n = 0.03 (fort.13) |
 | `katrina` | testsuite `adcirc_katrina-2d` (only fort.15 committed) | real storm: western North Atlantic / Gulf mesh (8303 nodes), NWS=12 OWI wind and pressure, 8 tidal constituents on the open boundary, Coriolis, IBTYPE 20/21 coastline, 14 days | quadratic, Cd 0.0025 |
+| `resonant_gulf` | generated | flat 315 km × 40 km channel, 100 m deep, closed at the head, M2 elevation (0.1 m) at the mouth; linear (NOLIFA=0, NOLICA=0). At 0.9 of a quarter wavelength the head amplitude is 6.1× the forcing, so numerical damping shows up strongly. Exact: Z = A cos(kx)/cos(kL), k² = (ω² − iωτ)/(gh). 48 cycles | linear, τ = 1e-5 s⁻¹ |
 | `irene` | testsuite `adcirc_irene_holland_new` (only fort.15 committed; fort.14 needs a fix, see below) | real storm in a closed basin (Pamlico/Albemarle Sounds, 1069 nodes): NWS=8 Holland vortex, no open boundary, so volume is exactly constant; wind-driven drying of up to 17% of the nodes, 9 days | Manning n = 0.012 (fort.13) |
 
 Changes to `shinnecock` relative to the suite: `IM=4`, `NTIP=0` and `NTIF=0`
@@ -51,14 +52,33 @@ it blows up within 200 s.
 
 ## Storm cases (`katrina`, `irene`)
 
-Only the edited fort.15 files are committed. Copy the remaining files from
-the testsuite directory into `cases/katrina` or `cases/irene`. For Katrina these
-are fort.14, fort.22 and fort.217/218/221-224. The fort.2xx files are Git LFS,
-so take them from the LFS media URL
-(`https://media.githubusercontent.com/media/adcirc/adcirc-testsuite/main/adcirc/adcirc_katrina-2d/fort.221`
-etc.); the plain raw URL gives a 130-byte pointer. For Irene they are fort.13,
-fort.14 and fort.22. `run_case.sh` and `run_case_mpi.sh` now copy `fort.2*`
-(met forcing) along with fort.13/14/15.
+Only the edited fort.15 files are committed. Fetch the rest with
+`tools/fetch_testsuite.py`, which also resolves the Git LFS files. Katrina's
+fort.2xx wind files are LFS, and the plain raw URL gives only a 130-byte pointer.
+Then apply the Irene mesh fix:
+
+```bash
+python3 tools/fetch_testsuite.py adcirc_katrina-2d cases/katrina --skip fort.15 control fort.33
+python3 tools/fetch_testsuite.py adcirc_irene_holland_new cases/irene --skip fort.15 control adcirc bal092011.dat
+python3 tools/merge_land_segments.py cases/irene/fort.14 --write
+```
+
+`run_case.sh` and `run_case_mpi.sh` now copy `fort.2*` (met forcing) along with
+fort.13/14/15.
+
+Helper scripts in `tools/` (each has a usage docstring):
+
+| Script | Purpose |
+|---|---|
+| `fetch_testsuite.py` | download an adcirc-testsuite case, resolving LFS files |
+| `merge_land_segments.py` | merge land segments joined end to end (Irene mesh fix) |
+| `edit_fort15.py` | set fort.15 values by their `! TAG` comment |
+| `katrina_tide_fort15.py` | 45-day tide-only Katrina fort.15 with harmonic analysis |
+| `noaa_harcon.py`, `noaa_harcon_katrina.json` | NOAA CO-OPS harmonic constants for 19 stations in the Katrina domain (fetched 2026-12-10) |
+| `harmonics_vs_noaa.py` | fort.53 M2/K1 at those stations against NOAA, for several runs |
+| `harmonics_ratio.py` | regional M2/K1 amplitude ratio and phase difference of two runs (Katrina mesh) |
+| `limiter_stats.py` | summary of `dg_limiter_count.txt` (`ADCIRC_DG_LIMCOUNT=1`) |
+| `gulf_table.py` | `resonant_gulf` errors against the exact solution, with convergence orders |
 
 Changes relative to the suite:
 
@@ -168,10 +188,70 @@ M2 amplitude (m) and Greenwich phase (deg):
   Hispaniola (node 5798, 85 m deep next to a 1 m node), away from any wet/dry
   front. Unlimited P1 DG coupled to CG momentum is unstable at steep coastal
   bathymetry here.
-- Next step: a synthetic near-resonant gulf with an exact solution (not yet
-  in `gen_cases.py`). It would measure the error of the spatial discretization
-  and the limiter against refinement. `annulus` is far from resonance, so it
-  can't show this.
+- The synthetic `resonant_gulf` case (next section) does not reproduce the
+  difference. The cause must be something the gulf lacks; see the end of the
+  next section.
+
+### Resonant gulf (2026-12-10)
+
+```bash
+for d in 40000 20000 10000 5000 2500; do python3 gen_cases.py resonant_gulf --dx $d; done
+./run_case.sh resonant_gulf_dx20000                # analyze.py prints the errors
+python3 tools/gulf_table.py runs/gulf_*_dx*        # table with convergence orders
+```
+
+The GWCE runs use the same inputs with `IM=0`. Errors are measured over the last
+of 48 cycles. The head amplitude is relative to the exact 0.610 m. The phase error
+is negative if the model lags. ζ rms is over interior nodes, relative to the head
+amplitude. The Gulf of Maine on the Katrina mesh has a median edge of 17.6 km,
+which is close to the dx = 20 km row.
+
+Structured mesh:
+
+| dx (km) | DG default (FE, limiter) | DG, limiter off (FE) | GWCE | ζ rms: DG / DG no limiter / GWCE |
+|---|---|---|---|---|
+| 40 | 1.0061, −2.59° | 1.0278, −0.79° | 1.0284, −0.61° | 4.0e-2 / 2.2e-2 / 2.3e-2 |
+| 20 | 1.0017, −0.58° | 1.0070, −0.22° | 1.0069, −0.15° | 8.9e-3 / 5.4e-3 / 5.4e-3 |
+| 10 | 1.0004, −0.14° | 1.0018, −0.05° | 1.0017, −0.04° | 2.1e-3 / 1.3e-3 / 1.3e-3 |
+| 5 | 1.0002, −0.04° | 1.0004, −0.01° | 1.0004, −0.01° | 5.4e-4 / 3.5e-4 / 3.4e-4 |
+| 2.5 | 1.0000, −0.01° | 1.0001, −0.00° | 1.0001, −0.00° | 1.4e-4 / 8.8e-5 / 8.4e-5 |
+
+- Every variant converges at second order in ζ. SSP(3,2) gives the same
+  numbers as forward Euler, with or without the limiter.
+- Unlimited DG and GWCE are almost identical. The limiter makes DG slightly
+  more damped: at 20 km the head amplitude is 0.5% lower and 0.4° later, and ζ
+  rms is 1.7× larger. Here the limiter acts rarely: the median element is
+  limited on 4% of steps at 20 km and 1% at 5 km, compared with 46-83% on the
+  Katrina mesh.
+- The spin-up matters. The free resonant mode decays only as exp(−τt/2). With
+  12 cycles, every scheme and every dx gave 0.973 and −4.2°. That error was
+  the leftover transient, not discretization error, and it is why the default
+  is now 48 cycles.
+
+Irregular mesh (interior nodes jittered by 0.25 dx; `case_resonant_gulf(...,
+jitter=0.25)`, not exposed on the command line):
+
+| dx (km) | DG FE + limiter | DG FE, limiter off | DG SSP(3,2) + limiter | DG SSP(3,2), limiter off | GWCE |
+|---|---|---|---|---|---|
+| 40 | 1.0055, −2.80° | 1.0269, −3.50° | 1.0059, −2.81° | 1.0270, −3.52° | 1.0311, −0.90° |
+| 20 | 1.0007, −0.75° | 1.0596, +7.13° (growing) | 1.0013, −0.74° | 1.0078, −0.33° | 1.0080, −0.22° |
+| 10 | 1.0009, −0.14° | **blows up** (step 98) | 1.0009, −0.11° | 1.0019, −0.05° | 1.0020, −0.05° |
+| 5 | 0.9998, −0.04° (ζ rms 1.2e-3) | **blows up** | 1.0001, −0.03° (6.8e-4) | 1.0004, −0.02° (7.0e-4) | 1.0005, −0.01° (3.5e-4) |
+
+- **Forward Euler with unlimited P1 DG is unstable on an irregular mesh**, even
+  with a flat bottom and linear equations. With forward Euler the limiter
+  provides stability, not only monotonicity. SSP(3,2) without the limiter is
+  stable here. The Katrina blow-up with SSP(3,2) and no limiter must therefore
+  have another cause (steep bathymetry, nonlinear terms, wet/dry).
+- On the irregular mesh the DG ζ error is about 2× GWCE's at 5 km. With forward
+  Euler and the limiter, convergence from 10 to 5 km drops to order 0.9.
+- **Neither gulf reproduces the Katrina Gulf of Maine difference.** There DG's
+  M2 is 0.84 of GWCE's; here they agree within 0.7% at the same resolution.
+  The gulf has none of these Katrina features: variable and steep bathymetry,
+  nonlinear terms (NOLIFA=2, quadratic friction, advection), wet/dry, Coriolis,
+  or an open-ocean boundary. One of them must cause the difference. A cheap way
+  to split them is to rerun the Katrina tide case with linear settings
+  (NOLIFA=0, NOLICA=0, linear friction) for both DG and GWCE.
 
 ## Rain
 

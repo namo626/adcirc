@@ -26,6 +26,10 @@ rain_plane     Constant rain on a dry tilted plane with Manning friction that
 rain_basin_stop, rain_plane_stop
                The same with rain stopping partway (rainStop): drainage and
                drying. The plane has a kinematic-wave recession solution.
+resonant_gulf  Flat 315 km channel, closed at the head, M2 elevation at the mouth,
+               linear with linear friction; 0.9 of a quarter wavelength, so the head
+               amplitude is 6.1x the forcing and sensitive to numerical damping.
+               Exact: Z = A cos(kx)/cos(kL).
 """
 import argparse
 import cmath
@@ -370,6 +374,53 @@ def case_annulus(outdir, dx=15240.0, h0=0.01, cycles=6.0):
     return dict(dt=dt, nsteps=round(rnday * 86400 / dt), ne=len(m.elems), np=len(m.x))
 
 
+# Near-resonant gulf: flat channel 0 <= x <= GULF_L, closed at x = 0, M2 elevation
+# at x = GULF_L, linear equations with linear friction. GULF_L is 0.9 of the
+# quarter wavelength, so the head amplitude is 6.1 GULF_AMP (Gulf of Maine-like) and
+# very sensitive to dissipation: 1e-6 1/s of extra damping lowers it by ~0.9%.
+GULF_L = 315000.0
+GULF_W = 40000.0
+GULF_H = 100.0
+GULF_PERIOD = 44712.0
+GULF_TAU = 1.0e-5
+GULF_AMP = 0.1
+
+
+def gulf_exact(x, amp=GULF_AMP, tau=GULF_TAU):
+    """Complex amplitudes (Z, U) of zeta = Re(Z e^{i w t}) and u = Re(U e^{i w t})
+    for i w Z + h dU/dx = 0, (i w + tau) U = -g dZ/dx, Z(L) = amp, dZ/dx(0) = 0:
+    Z = amp cos(k x)/cos(k L), k^2 = (w^2 - i w tau)/(g h)."""
+    w = 2.0 * math.pi / GULF_PERIOD
+    k = cmath.sqrt((w * w - 1j * w * tau) / (G * GULF_H))
+    Z = amp * cmath.cos(k * x) / cmath.cos(k * GULF_L)
+    U = G * amp * k * cmath.sin(k * x) / cmath.cos(k * GULF_L) / (1j * w + tau)
+    return Z, U
+
+
+def case_resonant_gulf(outdir, dx=10000.0, h0=0.01, cycles=48.0, jitter=0.0):
+    """Near-resonant gulf (see GULF_* above). Linear: NOLIFA=0, NOLICA=0,
+    linear friction TAU. Structured mesh; jitter > 0 perturbs interior nodes (seeded).
+    Spin-up: the free resonant mode excited by the start decays only as
+    exp(-TAU t / 2), so 12 cycles leave ~3% (and -4 deg) in the last-cycle fit,
+    the same in DG and GWCE. 48 cycles leave ~2e-4."""
+    nx, ny = round(GULF_L / dx), max(2, round(GULF_W / dx))
+    m = Mesh(0.0, GULF_L, 0.0, GULF_W, nx, ny, jitter=jitter, seed=5)
+    # Open boundary: x = L, bottom to top. Land: CCW from its last node back to its first.
+    open_nodes = [m.nid(nx, j) for j in range(ny + 1)]
+    land = [m.nid(i, ny) for i in range(nx, -1, -1)]
+    land += [m.nid(0, j) for j in range(ny - 1, -1, -1)]
+    land += [m.nid(i, 0) for i in range(1, nx + 1)]
+    m.write_fort14(os.path.join(outdir, "fort.14"), f"resonant_gulf dx={dx:g}",
+                   lambda x, y: GULF_H, open_bnd=[open_nodes], land_bnd=[(0, land)])
+    steps_per_cycle = 512 * max(1, round(20000.0 / dx))
+    dt = GULF_PERIOD / steps_per_cycle
+    rnday = cycles * GULF_PERIOD / 86400.0
+    write_fort15(os.path.join(outdir, "fort.15"), "resonant gulf (linear)", dt, rnday, h0,
+                 nspool=steps_per_cycle // 32, nolica=0, nramp=1, dramp=1.0,
+                 tide=(GULF_AMP, GULF_PERIOD, len(open_nodes)), tau=GULF_TAU, nolifa=0)
+    return dict(dt=dt, nsteps=round(rnday * 86400 / dt), ne=len(m.elems), np=len(m.x))
+
+
 def case_beach_fric(outdir, dx=200.0, h0=0.01):
     """The beach case with quadratic bottom friction (Cd = 0.0025)."""
     return case_beach(outdir, dx=dx, h0=h0, cf=0.0025)
@@ -498,7 +549,7 @@ CASES = {"lake_at_rest": case_lake_at_rest, "bowl": case_bowl, "beach": case_bea
          "beach_fric": case_beach_fric,
          "annulus": case_annulus, "rain_basin": case_rain_basin,
          "rain_plane": case_rain_plane, "rain_basin_stop": case_rain_basin_stop,
-         "rain_plane_stop": case_rain_plane_stop}
+         "rain_plane_stop": case_rain_plane_stop, "resonant_gulf": case_resonant_gulf}
 
 
 def main():

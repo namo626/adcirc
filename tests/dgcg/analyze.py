@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summarize a DG-CG test run.
 
-    python3 analyze.py RUNDIR [--case lake_at_rest|bowl|beach|seiche|quarterannular]
+    python3 analyze.py RUNDIR [--case lake_at_rest|bowl|beach|seiche|quarterannular|resonant_gulf]
 
 Always reports the mass-balance diagnostic (dg_mass_balance.txt, written when
 the run used ADCIRC_DG_MASSCHECK=1) and whether ADCIRC finished. With --case
@@ -156,6 +156,43 @@ def analyze_annulus(run, x, y, dp, h0):
     print(f"  u_theta (exact 0)      rms {rms(et) / umax:.3e}  max {max(et) / umax:.3e}")
 
 
+def gulf_errors(run, x):
+    """M2 errors of a resonant_gulf run against the exact solution (dict)."""
+    T = gen_cases.GULF_PERIOD
+    Zh, nz = last_cycle_harmonic(os.path.join(run, "fort.63"), 1, T)
+    Uh, nu = last_cycle_harmonic(os.path.join(run, "fort.64"), 2, T)
+    Z0, _ = gen_cases.gulf_exact(0.0)
+    umax = max(abs(gen_cases.gulf_exact(xi)[1]) for xi in x)
+    open_x = gen_cases.GULF_L * (1 - 1e-9)
+    ez, eu, ev, head = [], [], [], []
+    for i, xi in enumerate(x):
+        Zx, Ux = gen_cases.gulf_exact(xi)
+        if xi < open_x:          # boundary-node elevations are overwritten with exact values
+            ez.append(abs(Zh[i][0] - Zx) / abs(Z0))
+        if xi < 1e-6:
+            head.append(Zh[i][0])
+        eu.append(abs(Uh[i][0] - Ux))
+        ev.append(abs(Uh[i][1]))
+    rms = lambda v: math.sqrt(sum(e * e for e in v) / len(v))
+    zh = sum(head) / len(head)
+    dph = (math.degrees(cmath.phase(zh) - cmath.phase(Z0)) + 180) % 360 - 180
+    return dict(nz=nz, z0=abs(Z0), umax=umax, head_ratio=abs(zh) / abs(Z0), head_phase=dph,
+                z_rms=rms(ez), z_max=max(ez), u_rms=rms(eu) / umax, u_max=max(eu) / umax,
+                v_rms=rms(ev) / umax, v_max=max(ev) / umax)
+
+
+def analyze_gulf(run, x, y, dp, h0):
+    """M2 errors against the exact near-resonant gulf solution."""
+    e = gulf_errors(run, x)
+    print(f"  M2 fit over last cycle ({e['nz']} samples); zeta errors relative to the exact head "
+          f"amplitude {e['z0']:.4f} m, u errors to max|U|={e['umax']:.3e} m/s")
+    print(f"  head amplitude ratio   {e['head_ratio']:.4f}   phase error {e['head_phase']:+.2f} deg "
+          f"(model later if negative)")
+    print(f"  zeta (interior nodes)  rms {e['z_rms']:.3e}  max {e['z_max']:.3e}")
+    print(f"  u                      rms {e['u_rms']:.3e}  max {e['u_max']:.3e}")
+    print(f"  v (exact 0)            rms {e['v_rms']:.3e}  max {e['v_max']:.3e}")
+
+
 def rain_from_fort15(run):
     """(rate m/s, stop time s or None) from &dgRainControl, or (None, None)."""
     for line in open(os.path.join(run, "fort.15")):
@@ -257,7 +294,8 @@ def main():
     a = ap.parse_args()
     title, x, y, dp = read_fort14(os.path.join(a.run, "fort.14"))
     case = a.case or next((c for c in ("lake_at_rest", "parabolic_bowl", "sloping_beach",
-                                       "quarter_annulus", "rain_basin", "rain_plane")
+                                       "quarter_annulus", "rain_basin", "rain_plane",
+                                       "resonant_gulf")
                            if title.startswith(c)), None)
     print(f"{a.run}: {title}")
     print(f"  finished normally      {finished(a.run)}")
@@ -269,6 +307,8 @@ def main():
         analyze_bowl(a.run, x, y, dp, h0)
     elif case in ("annulus", "quarter_annulus"):
         analyze_annulus(a.run, x, y, dp, h0)
+    elif case == "resonant_gulf":
+        analyze_gulf(a.run, x, y, dp, h0)
     elif case in ("rain_basin", "rain_basin_stop"):
         analyze_rain_basin(a.run)
     elif case in ("rain_plane", "rain_plane_stop"):

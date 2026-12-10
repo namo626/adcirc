@@ -6,6 +6,7 @@ cases/bowl/
 cases/beach/
 cases/*_dx*/
 cases/annulus/
+cases/resonant_gulf/
 cases/beach_fric/
 # adcirc-testsuite storm cases: only fort.15 is committed (see README)
 cases/katrina/*
