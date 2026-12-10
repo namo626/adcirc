@@ -23,6 +23,9 @@ rain_basin     Constant rain (IM=5) on a closed basin that is half dry land.
 rain_plane     Constant rain on a dry tilted plane with Manning friction that
                drains into a closed reservoir. Kinematic-wave solution on the
                plane: h = min(R t, (R x / alpha)^(3/5)), alpha = sqrt(S0)/n.
+rain_basin_stop, rain_plane_stop
+               The same with rain stopping partway (rainStop): drainage and
+               drying. The plane has a kinematic-wave recession solution.
 """
 import argparse
 import cmath
@@ -158,7 +161,7 @@ def write_fort13(path, mesh, title, eta0):
 # --------------------------------------------------------------------------
 def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
                  dramp=0.0, nodal_attrs=(), tide=None, tau=0.0, nolifa=2,
-                 nolibf=0, rain=None, rain_momentum=True):
+                 nolibf=0, rain=None, rain_momentum=True, rain_stop=None):
     """tide: None or (amplitude, period_s, n_open_nodes) for one constituent.
     rain: None, or a constant rain rate in mm/hr (IM=5 plus &dgRainControl)."""
     nwp = len(nodal_attrs)
@@ -226,8 +229,9 @@ def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
     add("0 0", "NHSTAR NHSINC")
     add("1 0 1.E-10 25", "ITITER ISLDIA CONVCR ITMAX")
     if rain is not None:
+        stop = "" if rain_stop is None else f", rainStop={rain_stop}"
         L.append(f"&dgRainControl rainRate={rain}, "
-                 f"rainMomentum={'.true.' if rain_momentum else '.false.'} /")
+                 f"rainMomentum={'.true.' if rain_momentum else '.false.'}{stop} /")
     with open(path, "w") as f:
         f.write("\n".join(L) + "\n")
 
@@ -371,7 +375,8 @@ def case_beach_fric(outdir, dx=200.0, h0=0.01):
     return case_beach(outdir, dx=dx, h0=h0, cf=0.0025)
 
 
-def case_rain_basin(outdir, dx=50.0, h0=1e-3, rain=100.0, hours=1.0, cf=0.0025):
+def case_rain_basin(outdir, dx=50.0, h0=1e-3, rain=100.0, hours=1.0, cf=0.0025,
+                    rain_stop=None):
     """2 km x 1 km closed basin. The bed rises linearly from 1 m below the
     datum at x=0 to 1 m above it at x=2 km, so with zeta=0 the east half is dry
     land. Constant rain (mm/hr) for `hours`; quadratic friction cf."""
@@ -390,9 +395,10 @@ def case_rain_basin(outdir, dx=50.0, h0=1e-3, rain=100.0, hours=1.0, cf=0.0025):
     nsteps = round(rnday * 86400 / dt)
     write_fort15(os.path.join(outdir, "fort.15"), "rain on a half-dry basin", dt, rnday, h0,
                  nspool=max(1, round(300 / dt)), nolica=1,
-                 nolibf=1 if cf > 0 else 0, tau=cf, rain=rain)
+                 nolibf=1 if cf > 0 else 0, tau=cf, rain=rain, rain_stop=rain_stop)
+    rain_s = hours * 3600.0 if rain_stop is None else min(rain_stop, hours * 3600.0)
     return dict(dt=dt, nsteps=nsteps, ne=len(m.elems), np=len(m.x), area=Lx * Ly,
-                rain_m=rain / 1000.0 * hours)
+                rain_m=rain / 3.6e6 * rain_s)
 
 
 # Rain on a tilted plane (kinematic-wave runoff)
@@ -422,13 +428,33 @@ def plane_exact(x, t, rate):
     return min(rate * t, (rate * max(x, 0.0) / alpha) ** 0.6)
 
 
+def plane_exact_stop(x, t, rate, t_stop):
+    """Kinematic-wave depth (m) when rain stops at t_stop >= t_c (the plane is
+    at steady state). After t_stop a characteristic leaves x0 with the steady
+    depth h and speed (5/3) alpha h^(2/3), so h(x, t) solves
+    x = alpha h^(5/3) / R + (5/3) alpha h^(2/3) (t - t_stop)."""
+    if t <= t_stop:
+        return plane_exact(x, t, rate)
+    alpha = math.sqrt(PLANE_S0) / PLANE_N
+    x = max(x, 0.0)
+    lo, hi = 0.0, (rate * x / alpha) ** 0.6
+    for _ in range(80):
+        h = 0.5 * (lo + hi)
+        if alpha * h ** (5.0 / 3.0) / rate + 5.0 / 3.0 * alpha * h ** (2.0 / 3.0) * (t - t_stop) > x:
+            hi = h
+        else:
+            lo = h
+    return 0.5 * (lo + hi)
+
+
 def plane_tc(rate):
     """Time of concentration (s): the plane reaches steady state."""
     alpha = math.sqrt(PLANE_S0) / PLANE_N
     return (PLANE_L / (alpha * rate ** (2.0 / 3.0))) ** 0.6
 
 
-def case_rain_plane(outdir, dx=5.0, h0=1e-3, rain=100.0, rain_momentum=True, tend=None):
+def case_rain_plane(outdir, dx=5.0, h0=1e-3, rain=100.0, rain_momentum=True, tend=None,
+                    rain_stop=None):
     """Dry 200 m plane (slope 0.005, Manning 0.03) draining into a closed
     reservoir at zeta=0. Constant rain (mm/hr) on the whole domain."""
     Lx, Ly = PLANE_L + PLANE_RAMP + PLANE_RES, 20.0
@@ -449,14 +475,30 @@ def case_rain_plane(outdir, dx=5.0, h0=1e-3, rain=100.0, rain_momentum=True, ten
     write_fort15(os.path.join(outdir, "fort.15"), "rain on a tilted plane", dt, rnday, h0,
                  nspool=max(1, round(60 / dt)), nolica=1, nolibf=1, tau=0.0,
                  nodal_attrs=("mannings_n_at_sea_floor",), rain=rain,
-                 rain_momentum=rain_momentum)
+                 rain_momentum=rain_momentum, rain_stop=rain_stop)
     return dict(dt=dt, nsteps=nsteps, ne=len(m.elems), np=len(m.x), tc=tc)
+
+
+def case_rain_basin_stop(outdir, dx=50.0, h0=1e-3):
+    """rain_basin with 1 h of rain, then 2 h of drainage."""
+    return case_rain_basin(outdir, dx=dx, h0=h0, hours=3.0, rain_stop=3600.0)
+
+
+def case_rain_plane_stop(outdir, dx=5.0, h0=1e-3, rain=100.0):
+    """rain_plane with rain stopping at 1.5 t_c (not a whole number of steps),
+    run to 5.5 t_c."""
+    tc = plane_tc(rain / 3.6e6)
+    info = case_rain_plane(outdir, dx=dx, h0=h0, rain=rain, tend=5.5 * tc,
+                           rain_stop=round(1.5 * tc, 3))
+    info["t_stop"] = round(1.5 * tc, 3)
+    return info
 
 
 CASES = {"lake_at_rest": case_lake_at_rest, "bowl": case_bowl, "beach": case_beach,
          "beach_fric": case_beach_fric,
          "annulus": case_annulus, "rain_basin": case_rain_basin,
-         "rain_plane": case_rain_plane}
+         "rain_plane": case_rain_plane, "rain_basin_stop": case_rain_basin_stop,
+         "rain_plane_stop": case_rain_plane_stop}
 
 
 def main():

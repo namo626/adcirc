@@ -16,7 +16,7 @@ module DG_PRECIPITATION
 
    private
    public :: elem_rain, node_rain, init_precipitation, UPDATE_PREC, &
-             read_rain_control, write_rain_control
+             read_rain_control, write_rain_control, set_rain_time
    integer, private, parameter :: sz = 8
    integer, public, protected :: model_type = 0
    real(SZ), allocatable, private :: PREC2(:), PREC3(:) ! Parametric rainfall
@@ -27,9 +27,18 @@ module DG_PRECIPITATION
    !                (default 25.4 mm/hr = 1 in/hr)
    !   rainMomentum .true. (default) adds the momentum loss of rain falling with
    !                zero horizontal momentum, -R u/H, to the DG momentum equation
+   !   rainStop     model time (s since cold start) at which rain stops, for any
+   !                rain type (default: never). The step containing rainStop gets
+   !                the fraction of its rain that falls before rainStop.
    real(SZ), private :: rainRate = 25.4d0
    logical, private :: rainMomentum = .true.
-   namelist /dgRainControl/ rainRate, rainMomentum
+   real(SZ), private, parameter :: never = 1.d30
+   real(SZ), private :: rainStop = never
+   namelist /dgRainControl/ rainRate, rainMomentum, rainStop
+   real(SZ), public, protected :: rain_stop = never
+      !! Copy of rainStop (s)
+   real(SZ), public, protected :: rain_factor = 1.d0
+      !! Fraction of the current step during which rain falls (set_rain_time)
    real(SZ), public, protected :: const_rain_rate = 25.4d0/3.6d6
       !! Constant rain rate (m/s)
    logical, public, protected :: rain_momentum = .true.
@@ -51,13 +60,15 @@ contains
          stop 1
       end if
       ! ios < 0: not found (or namelist at EOF without a newline; then values were set)
-      found_rain_nml = (ios == 0) .or. (rainRate /= 25.4d0) .or. (.not. rainMomentum)
+      found_rain_nml = (ios == 0) .or. (rainRate /= 25.4d0) .or. (.not. rainMomentum) &
+                       .or. (rainStop /= never)
       if (rainRate < 0.d0) then
          write (*, '(a)') 'ERROR: dgRainControl rainRate must be >= 0 (mm/hr)'
          stop 1
       end if
       const_rain_rate = rainRate/3.6d6
       rain_momentum = rainMomentum
+      rain_stop = rainStop
       rewind (iunit)
    end subroutine read_rain_control
 
@@ -68,7 +79,8 @@ contains
       if (.not. found_rain_nml) return
       write (iunit, '(a)') '! -- Begin DG Rain Control Namelist --'
       write (iunit, '(a,es24.16,a)') '&dgRainControl rainRate=', rainRate, ','
-      write (iunit, '(a,l1,a)') '    rainMomentum=', rainMomentum, ' /'
+      write (iunit, '(a,l1,a)') '    rainMomentum=', rainMomentum, ','
+      write (iunit, '(a,es24.16,a)') '    rainStop=', rainStop, ' /'
       write (iunit, '(a)') '! -- End DG Rain Control Namelist --'
    end subroutine write_rain_control
 
@@ -86,6 +98,13 @@ contains
       prec2 = 0.d0
       model_type = model_type_
    end subroutine init_precipitation
+
+   subroutine set_rain_time(t_old, dt)
+     !! Set rain_factor for the step [t_old, t_old+dt] (model seconds)
+      implicit none
+      real(8), intent(in) :: t_old, dt
+      rain_factor = max(0.d0, min(1.d0, (rainStop - t_old)/dt))
+   end subroutine set_rain_time
 
    pure function elem_rain(i) result(SOURCE_R1)
      !! Return current rain intensity (m/s) at element i
@@ -108,6 +127,7 @@ contains
       if (SOURCE_R1 < 0.d0) then
          SOURCE_R1 = 0.d0
       end if
+      SOURCE_R1 = rain_factor*SOURCE_R1
    end function elem_rain
 
    pure function node_rain(i) result(rate)
@@ -123,6 +143,7 @@ contains
       else
          rate = max(PREC2(i), 0.d0)
       end if
+      rate = rain_factor*rate
    end function node_rain
 
    pure function computeTRR_IPET(dist, LatestRmax, Pn, Pc) result(TRR)

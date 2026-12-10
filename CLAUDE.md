@@ -51,10 +51,14 @@ of 5 or 6 also enables DG, with constant or R-CLIPER rain via
 `src/dg_precipitation.F90`. Rain is not covered by the summary PDF. It is a
 continuity source in `RHS_DG_HYDRO` (it also falls on dry elements) plus an
 implicit `-R u/H` momentum term in `Mom_Eqs_New_NC`. The optional fort.15
-namelist `&dgRainControl rainRate=<mm/hr>, rainMomentum=<logical> /` sets the
-constant rate and turns the momentum term on or off; adcprep passes it through.
-The mass check counts rain as a source. Test cases: `rain_basin`, `rain_plane`
-(see the README).
+namelist `&dgRainControl rainRate=<mm/hr>, rainMomentum=<logical>,
+rainStop=<s> /` sets the constant rate, turns the momentum term on or off, and
+stops the rain at model time `rainStop` (the step containing it gets a
+fractional rate, so the rain volume is exact); adcprep passes it through.
+The mass check counts rain as a source. Use H0 ≈ 1e-4 m for rain runs: with
+H0 = 1 mm, dried elements hold an immobile H0 film and the recession dries
+far too early. Test cases: `rain_basin`, `rain_plane`, `rain_basin_stop`,
+`rain_plane_stop` (see the README).
 
 ## Math → code map
 

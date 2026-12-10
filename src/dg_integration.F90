@@ -87,6 +87,7 @@ contains
       use messenger, only: updateR, updatei
 #endif
       use mesh, only: DP
+      use dg_precipitation, only: set_rain_time
 
       implicit none
       integer, intent(in) :: IT
@@ -192,6 +193,9 @@ contains
       if (trace_target > 0 .and. dg_time >= trace_start) trace_node = trace_target
 
       TIME_A = real(IT, 8)*DTDP + STATIM*86400.d0
+      ! Rain for this step (rainStop); elem_rain/node_rain use it in the DG
+      ! step, the mass check and momentum
+      call set_rain_time(real(IT - 1, 8)*DTDP, real(DTDP, 8))
 
       eta1 = eta2
       ze_nodal(:,:,1) = ze_nodal(:,:,2)

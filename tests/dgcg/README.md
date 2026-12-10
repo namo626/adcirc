@@ -61,6 +61,9 @@ adcprep copies it to the subdomain fort.15 files:
 ```
 
 `rainRate` is in mm/hr (default 25.4, i.e. 1 in/hr). `rainMomentum` defaults to `.true.`.
+`rainStop` (model seconds since cold start, default never) stops rain of any
+type. The step that contains `rainStop` gets the fraction of its rain that falls
+before it (`set_rain_time`), so the rain volume is exact.
 
 Rain also falls on dry elements. It raises their mean (mode 1). A dry element
 whose depth is uniform at H0 becomes wet at the next step's `positive_depth`,
@@ -82,6 +85,24 @@ Results (serial; 4 MPI ranks match bitwise in fort.63):
   kinematic wave, as expected (drawdown over the ramp), and the foot node is
   written as dry. The `-R u/H` term changes h by < 0.1% here, because friction
   dominates.
+- `rain_basin_stop` (1 h rain, 2 h drainage): mass as in `rain_basin`,
+  and the volume stays constant after the stop. The wet element count falls
+  from 1600 to 968 as the land drains. On 4 ranks, one node flips wet/dry at
+  t = 2.8 h. That is serial/MPI round-off (already present without rain:
+  bowl differs by 1e-8) crossing the drying threshold.
+- `rain_plane_stop`: rain stops at 1.5 t_c, between two steps, and the run
+  continues to 5.5 t_c. Kinematic recession: h(x, t) solves
+  x = α h^{5/3}/R + (5/3) α h^{2/3} (t − t_stop). q at x = 180 m tracks it to
+  within 2% for as long as the plane stays wet. **With H0 = 1 mm the plane dries
+  too early.** The drying front runs about 2× faster than the exact h = H0
+  contour, and the whole plane is dry by 4.3 t_c, while the exact depth at
+  x = 180 m is still 2 mm. Refining to dx = 2.5 m does not change this. With
+  H0 = 1e-4 the relative L2 error stays below 8% to 5.5 t_c. Cause: an element
+  that dries keeps an H0 film and sends nothing downstream, whereas in the
+  kinematic wave water shallower than H0 keeps flowing. The H0 film acts as
+  immobile depression storage that starves the elements below it. For pluvial
+  runs, H0 sets the accuracy of the recession. **Use H0 ≈ 1e-4 m for rain
+  runs**; letting thin dry elements drain is left as possible future work.
 
 ## Web monitor
 
