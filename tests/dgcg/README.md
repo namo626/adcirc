@@ -249,9 +249,44 @@ jitter=0.25)`, not exposed on the command line):
   M2 is 0.84 of GWCE's; here they agree within 0.7% at the same resolution.
   The gulf has none of these Katrina features: variable and steep bathymetry,
   nonlinear terms (NOLIFA=2, quadratic friction, advection), wet/dry, Coriolis,
-  or an open-ocean boundary. One of them must cause the difference. A cheap way
-  to split them is to rerun the Katrina tide case with linear settings
-  (NOLIFA=0, NOLICA=0, linear friction) for both DG and GWCE.
+  or an open-ocean boundary. One of them must cause the difference.
+
+### Katrina tides with linear settings (2026-12-10)
+
+These are the same 45-day tide-only runs (8 ranks each), changed with
+`tools/edit_fort15.py`:
+
+- L1: `NOLIFA=0 NOLICA=0 NOLICAT=0`. Continuity is linear, there is no
+  advection, and quadratic friction is kept with the depth fixed at DP.
+- L2: L1 plus `NOLIBF=0` with τ = 1e-5 s⁻¹.
+
+Gulf of Maine (>100 m) M2, DG/GWCE (`tools/harmonics_ratio.py`):
+
+| Run | amplitude | phase |
+|---|---|---|
+| fully nonlinear | 0.835 | +16.4° |
+| L1 | **0.836** | +2.5° |
+
+The other regions are within 3% (Bay of Fundy 0.84 in L1).
+
+- **The amplitude gap does not come from the nonlinear terms.** Linear
+  continuity and no advection leave it unchanged. Only the phase difference
+  shrinks. Both runs have mass at round-off.
+- L2 could not be compared. GWCE blew up at day 2 (η = −20 m at a shallow node).
+  With such weak friction and no wetting/drying under NOLIFA=0, the resonant
+  shallow areas grow without bound. DG finished, held up by its positive-depth
+  operator.
+- The limiter's share could not be measured on this mesh. DG L1 with SSP(3,2)
+  and `ADCIRC_DG_LIMITER=off` also blows up within 12 h. So the instability
+  needs neither nonlinear terms nor forward Euler. The first warning is at node
+  2898 (north of Hispaniola, 16 m deep), then nodes 3262 (Turks and Caicos,
+  213 m) and 5798 (south of Hispaniola, 85 m), all near steep island slopes and
+  far from the Gulf of Maine.
+- Still open: the limiter on an irregular mesh (on the jittered gulf it
+  roughly doubled the ζ error, though it did not change the head amplitude),
+  Coriolis, variable bathymetry, and the ocean-boundary treatment. A regional
+  switch would test the limiter directly: no limiting inside a box such as the
+  Gulf of Maine, normal limiting elsewhere.
 
 ## Rain
 
