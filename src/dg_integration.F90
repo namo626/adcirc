@@ -4,8 +4,8 @@ module dg_integration
    use NodalAttributes, only: GeoidOffset, LoadGeoidOffset
    use global, only: noff, nodecode, uu1, vv1, qtime1, uu2, vv2, dtdp, nodes_lg, NT
    use mesh, only: NM
-   use DG, only: ZE, RHS_ZE, NEDSD, NEDEL, ATVD, BTVD, DTVD, NEEDN, QNPH_DG, QNAM_DG, &
-                 NFEDN, WDFLG, COSNX, SINNX, XLEN, MAX_BOA_DT, neled, hb, nedno, u_modal, &
+   use DG, only: ZE, RHS_ZE, NEDSD, NEDEL, ATVD, BTVD, DTVD, NEEDN, &
+                 NFEDN, NFEDQ, WDFLG, COSNX, SINNX, XLEN, MAX_BOA_DT, neled, hb, nedno, u_modal, &
                  v_modal, niedn, phi_corner, efa_dg, emo_dg, nfeds, pa, dofh, needs, edgeq, xegp, wegp, &
                  m_inv, phi_edge, phi_area, xfac, yfac, bathed, sfaced, negp, bath, srfac, ncele, nagp, &
                  bath, dbathdx, dbathdy, sfac_elem, nrk, leq, nieds, nleq, prep_DG, &
@@ -103,9 +103,9 @@ contains
       real(8), intent(in) :: timeh
       !! Current time in seconds (including reference time)
 
-      integer :: timestepper, NQEDS
+      integer :: timestepper
       integer :: I, J, K, KK, NBDI, IRK
-      real(SZ) :: ARK, BRK, time_a, timedg, qtratio
+      real(SZ) :: ARK, BRK, time_a, timedg
 
       dg_time = timeh
       if (it == 1) then
@@ -301,26 +301,9 @@ contains
             end if
          end if
 
-!.......For non-periodic flux bcs (fort.20)
-         ! Copy this from timestep.F
-         if (NFLUXF == 1) then
-            if ((NFFR == 0) .or. (NFFR == -1)) then
-               QTRATIO = (TIMEDG - QTIME1)/FTIMINC
-               NQEDS = 0
-               do I = 1, NVEL
-                  if ((LBCODEI(I) == 2) .or. (LBCODEI(I) == 12) .or. (LBCODEI(I) == 22)) then
-                     NQEDS = NQEDS + 1
-                     if (NQEDS <= NFEDS) then
-                        QNAM_DG(1, NQEDS, 1) = RAMPDG*(QNIN1(I) + QTRATIO*(QNIN2(I) - QNIN1(I)))
-                        QNPH_DG(1, NQEDS, 1) = 0.d0
-                        QNAM_DG(1, NQEDS, 2) = RAMPDG*(QNIN1(I + 1) + QTRATIO*(QNIN2(I + 1) - QNIN1(I + 1)))
-                        QNPH_DG(1, NQEDS, 2) = 0.d0
-                     end if
-                  end if
-               end do
-            end if
-
-         end if ! NFLUXF
+!.......Specified-flux (river) edges use QN1, the normal flux at t^n that
+!.......applyFluxBoundaryConditions computed (periodic or fort.20, with the
+!.......DRAMPExtFlux ramp), so continuity and momentum see the same flux.
 
 !........For non-periodic elevation BCs (fort.19). Will be used in ocean_edge_hydro
 
@@ -345,7 +328,7 @@ contains
             end do
          end if
 
-         if (NFEDS > 0) call FLOW_EDGE_HYDRO(irk, timedg)
+         if (NFEDS > 0) call FLOW_EDGE_HYDRO(irk)
 
          if (NEEDS > 0) call OCEAN_EDGE_HYDRO(IRK, timedg, rampdg)
 
@@ -600,133 +583,88 @@ contains
 
    
 
-   subroutine FLOW_EDGE_HYDRO(irk, timedg)
+   subroutine FLOW_EDGE_HYDRO(irk)
+    !! Specified normal flux (river) edges, IBTYPE 2/12/22/52.
+    !!
+    !! The outward edge flux is -Q_N, with Q_N (positive into the domain, per
+    !! unit width) linear along the edge between its two flow boundary nodes.
+    !! Q_N is ADCIRC's QN1: the flux at t^n, consistent with forward Euler.
+    !! Momentum imposes the same flux as an essential normal velocity
+    !! -QN2/H2 at these nodes (LBCODEI 2/12).
+    !!
+    !! Outflow (Q_N < 0) is clipped to the water above H0 in the element, so
+    !! a dry element takes inflow (a river can wet a dry channel) but gives
+    !! nothing, and a specified withdrawal cannot empty a thin wet element.
+    !!
+    !! ICS=2: Q_N is per physical unit width; the CPP-coordinate edge flux
+    !! is Q_N*sqrt((SFAC*nx)^2 + ny^2) per CPP length (as in the interior
+    !! flux SFAC*qx*nx + qy*ny).
 
-      use mod_sizes, only: mnffr
-      use mesh, only: areas
-      use global, only: nffr, fper, famig, fface, fff
+      use mesh, only: areas, ICS
+      use global, only: QN1, H0
+      use boundaries, only: NBV
 
       implicit none
 
       integer, intent(in) :: irk
-      real(sz), intent(in) :: timedg
 
-      integer :: L, LED, GED, i, k, jj, el_in, ncyc
-      real(sz) :: q_n_ext, q_t_ext, argj, rff, qnam_gp, qnph_gp, arg
-      real(SZ) :: TX, TY
-      real(SZ) :: W_IN
-      real(sz) :: ze_in, ze_ex, qx_in, qx_ex, qy_in, qy_ex, &
-                  hb_in, hb_ex, sfac_in, sfac_ex, nx, ny
-      real(sz) :: f_hat
+      integer :: L, LED, GED, i, k, el_in, na
+      real(sz) :: q_a, q_b, q_gp, f_hat, w_in, v_out, v_avail, sfac_n
 
-      do 1000 L = 1, NFEDS
+      do L = 1, NFEDS
 
-!.....Retrieve the global and local edge number
+!.....Retrieve the global and local edge number and the element
 
          GED = NFEDN(L)
          LED = NEDSD(1, GED)
-
-!.....Retrieve the element to which the edge belongs
-
          EL_IN = NEDEL(1, GED)
 
-!.....If the element is dry then skip the edge calculation
+!.....Local edge LED runs from vertex mod(LED,3)+1 (XEGP = -1) to vertex
+!.....mod(LED+1,3)+1 (XEGP = +1). Order the nodal fluxes to match.
 
-         if (WDFLG(EL_IN) == 0) goto 1000
+         NA = NM(EL_IN, mod(LED, 3) + 1)
+         if (NBV(NFEDQ(1, L)) == NA) then
+            Q_A = QN1(NFEDQ(1, L))
+            Q_B = QN1(NFEDQ(2, L))
+         else
+            Q_A = QN1(NFEDQ(2, L))
+            Q_B = QN1(NFEDQ(1, L))
+         end if
 
-!.....Retrieve the components of the normal vector to the edge
+!.....Clip net outflow to the volume above H0 (mean depth is mode 1;
+!.....the physical element area is AREAS/2)
 
-         NX = COSNX(GED)
-         NY = SINNX(GED)
+         if (Q_A + Q_B < 0.d0) then
+            V_OUT = -0.5d0*(Q_A + Q_B)*XLEN(GED)*DTDP
+            V_AVAIL = max(ZE(1, EL_IN, IRK) + HB(1, EL_IN, 1) - H0, 0.d0)*0.5d0*AREAS(EL_IN)
+            if (WDFLG(EL_IN) == 0) V_AVAIL = 0.d0
+            if (V_AVAIL <= 0.d0) cycle
+            if (V_OUT > V_AVAIL) then
+               Q_A = Q_A*V_AVAIL/V_OUT
+               Q_B = Q_B*V_AVAIL/V_OUT
+            end if
+         end if
 
-!.....Set the components for the tangential vector to the edge
+         do I = 1, NEGP(pa)
 
-         TX = -NY
-         TY = NX
+            Q_GP = 0.5d0*(Q_A + Q_B) + 0.5d0*(Q_B - Q_A)*XEGP(I, PA)
+            SFAC_N = 1.d0
+            if (ICS /= 1) SFAC_N = sqrt((SFACED(I, LED, EL_IN, pa)*COSNX(GED))**2 + SINNX(GED)**2)
+            F_HAT = -Q_GP*SFAC_N
 
-!.....Compute ZE, QX, QY, and HB at each edge Gauss quadrature point
-
-         do I = 1, 3
-
-            ZE_IN = 0.d0
-            QX_IN = 0.d0
-            QY_IN = 0.d0
-
-            ZE_EX = 0.d0
-            QX_EX = 0.d0
-            QY_EX = 0.d0
-
-            HB_IN = 0.d0
-            SFAC_IN = SFACED(I, LED, EL_IN, pa)
-
-!.....Compute the specified flow boundaries for the exterior state
-
-            Q_N_EXT = 0.d0
-            do JJ = 1, MNFFR
-               if (NFFR == 0) then
-                  ARGJ = 0.d0
-                  RFF = RAMPDG
-               elseif (abs(FPER(JJ)) <= 1d-15) then
-                  NCYC = 0
-                  ARGJ = FAMIG(JJ)*(TIMEDG - real(NCYC, 8)*FPER(JJ)) + FFACE(JJ)
-                  RFF = FFF(JJ)*RAMPDG
-               else
-                  NCYC = int(TIMEDG/FPER(JJ))
-                  ARGJ = FAMIG(JJ)*(TIMEDG - real(NCYC, 8)*FPER(JJ)) + FFACE(JJ)
-                  RFF = FFF(JJ)*RAMPDG
-               end if
-
-               QNAM_GP = 0.5d0*(QNAM_DG(JJ, L, 1) + QNAM_DG(JJ, L, 2)) + &
-                         0.5d0*(QNAM_DG(JJ, L, 2) - QNAM_DG(JJ, L, 1))*XEGP(I, PA)
-               QNPH_GP = 0.5d0*(QNPH_DG(JJ, L, 1) + QNPH_DG(JJ, L, 2)) + &
-                         0.5d0*(QNPH_DG(JJ, L, 2) - QNPH_DG(JJ, L, 1))*XEGP(I, PA)
-
-               ARG = ARGJ - QNPH_GP
-
-               Q_N_EXT = Q_N_EXT + QNAM_GP*RFF*cos(ARG)
-               Q_T_EXT = 0.d0
-
-               QX_EX = -(TY*Q_N_EXT - NY*Q_T_EXT)/(NX*TY - NY*TX)
-               QY_EX = -(-TX*Q_N_EXT + NX*Q_T_EXT)/(NX*TY - NY*TX)
-
-            end do
-
-!.....Compute the solution at the interior state
-
-            do K = 1, 3
-               ZE_IN = ZE_IN + ZE(K, EL_IN, IRK)*PHI_EDGE(K, I, LED, pa)
-               HB_IN = HB_IN + HB(K, EL_IN, 1)*PHI_EDGE(K, I, LED, pa)
-            end do
-
-            qy_ex = qy_ex/(hb_in + ze_in)
-            qx_ex = qx_ex/(hb_in + ze_in)
-
-!.....Set the exterior bed and surface elevation equal to the interior
-
-            ZE_EX = ZE_IN
-            HB_EX = HB_IN
-            SFAC_EX = SFAC_IN
-
-            f_hat = numerical_flux(ZE_IN, ZE_EX, HB_IN, HB_EX, qx_ex, qy_ex, &
-                             qx_ex, qy_ex, NX, NY, SFAC_IN, SFAC_EX)
             if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*XLEN(GED)*WEGP(I, pa)*F_HAT
 
-!.....Compute the edge integral
-
-            do K = 1, 3
-
+            do K = 1, DOFH
                W_IN = 2.d0*M_INV(K, pa)/AREAS(EL_IN)*XLEN(GED)* &
                       PHI_EDGE(K, I, LED, pa)*WEGP(I, pa)
-
                RHS_ZE(K, EL_IN, IRK) = RHS_ZE(K, EL_IN, IRK) - W_IN*F_HAT
-
             end do
 
          end do
 
-1000     continue
+      end do
 
-         end subroutine FLOW_EDGE_HYDRO
+   end subroutine FLOW_EDGE_HYDRO
 !
          subroutine jump_EDGE_HYDRO(IRK)
 

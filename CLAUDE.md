@@ -69,7 +69,7 @@ far too early. Test cases: `rain_basin`, `rain_plane`, `rain_basin_stop`,
 | Area integral `(∇v, F)_K` | `RHS_DG_HYDRO` |
 | Interior edge flux `<F̂·n, v>` (LLF, wet/dry edge rules) | `INTERNAL_EDGE_HYDRO` |
 | Elevation-specified (ocean) boundary edges | `ocean_edge_hydro` |
-| Flux-specified boundary edges | `FLOW_EDGE_HYDRO` |
+| Flux-specified (river) boundary edges: −Q_N from `QN1` at the edge's flow-boundary nodes `NFEDQ` | `FLOW_EDGE_HYDRO` |
 | Projection P: nodal `UU1/VV1` → Dubiner modes | `projectMomentum` (hard-coded linear Dubiner coefficients) |
 | Positive-depth operator MΠ_h and wet/dry status update (Bunya Eq. 40) | `positive_depth` |
 | Slope limiter ΛΠ_h | `SLOPELIMITER` |
@@ -193,9 +193,23 @@ python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4
   GWCE (tested with NWS=8 and NWS=12). Tidal potential (`TiP2`) is added the same
   way. It has been run once (`katrina` with NTIP=1, see the README) and agreed
   with GWCE as well as NTIP=0 did. The committed cases still use `NTIP=0`.
-  Boundary type 52 is unsupported. Weir and barrier edges (IBTYPE 3/13/23,
+  Weir and barrier edges (IBTYPE 3/13/23,
   4/24, 5/25) are put into edge lists in `dg.F90`, but `dg_integration.F90` has
   no flux routine for them.
+- Rivers (specified flux, IBTYPE 2/12/22/52 and 1xx): `FLOW_EDGE_HYDRO` uses
+  ADCIRC's `QN1` (flux at tⁿ, same ramp and fort.20 handling as momentum),
+  scaled by √((SFAC n_x)² + n_y²) for ICS=2. Outflow is clipped to the water
+  above H0, so dry elements take inflow only. `initializeBoundaries` maps
+  2/22/52 to LBCODEI 12 under `DG_CONT`: essential u_n = −QN2/H2 and zero
+  tangential velocity (free slip at an inflow drives a spurious jet;
+  `ADCIRC_DG_FLUXSLIP=1` restores it). `Mom_Eqs_New_NC` caps |u_n| at √(gH)
+  so a river entering a dry channel does not blow up. 52 is plain flux (no
+  radiation). 32 is rejected. `dedupMomentumBoundary` (`mesh.F`) removes nodes
+  repeated in the momentum list (river/land junctions not consecutive in
+  fort.14), preferring the flux entry, except that a junction where the land
+  normal is within 45° of the river normal (inlet in a straight coast) keeps
+  the land condition: the river velocity there drains the element next to the
+  land edge. Cases: `river_channel`, `river_dry`, `rivers` (see the README).
 - Coordinates: DG supports only ICS=1 and ICS=2. `PREP_DG` applies the CPP
   factor `cos φ0 / cos(Y/R)` whenever `ICS /= 1`, so ICS 20-24 (whose CG
   momentum uses different metric factors) make DG continuity and CG momentum

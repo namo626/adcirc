@@ -1040,6 +1040,13 @@ C...  AUV12=-AUV21)
 C      Specified essential normal flow and free tangential slip
          IF((LBCODEI(I).GE.0).AND.(LBCODEI(I).LE.9)) THEN
             VelNorm=-QN2(I)/H2(NBDI)
+C           DG_CONT: a specified flux can only set a subcritical normal
+C           velocity. On a thin film (e.g. a river entering a dry channel)
+C           Q/H is supercritical and the advection term blows up next to
+C           the boundary, so cap |u_n| at sqrt(g H). The DG flux edges still
+C           inject the full Q, so the depth builds until the cap stops acting.
+            IF (DG_CONT) VelNorm=SIGN(MIN(ABS(VelNorm),
+     &         SQRT(G*MAX(H2(NBDI),0.d0))),VelNorm)
             IF (abs(norm2(TKM(:,NBDI))-sqrt(2d0)*TK(NBDI))
      &          .lt.epsilon(H2(NBDI))) THEN
             ! WJP 03.6.2018 In the case of the symmetric matrix..
@@ -1071,6 +1078,8 @@ C     Specified essential normal flow and no tangential slip
 
          IF (LBCODEI(I).GE.10.AND.LBCODEI(I).LE.19) THEN
             VelNorm=-QN2(I)/H2(NBDI)
+            IF (DG_CONT) VelNorm=SIGN(MIN(ABS(VelNorm), !as above
+     &         SQRT(G*MAX(H2(NBDI),0.d0))),VelNorm)
             VelTan=0.D0
             MOM_LV_X(NBDI)=VelTan*NCI !Tangential Eqn RHS
             MOM_LV_Y(NBDI)=VelNorm*NCI !Normal Eqn RHS

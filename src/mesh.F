@@ -1811,6 +1811,7 @@
       real(8) :: ZNGFicNodeDist,ZNGFicNodeDistTemp
       logical :: ibtype52 = .false.
       logical :: LandEssential ! DG_CONT: impose IBTYPE 20/21 as 0/1
+      logical :: FluxSlip ! DG_CONT: free tangential slip at flux boundaries
       character(len=8) :: envVal
       integer :: envStat
       real(8) :: delx,dely
@@ -1824,6 +1825,9 @@
       call get_environment_variable('ADCIRC_DG_NATURALLAND', envVal,
      &                              status=envStat)
       LandEssential = .not.((envStat.eq.0).and.(trim(envVal).eq.'1'))
+      call get_environment_variable('ADCIRC_DG_FLUXSLIP', envVal,
+     &                              status=envStat)
+      FluxSlip = (envStat.eq.0).and.(trim(envVal).eq.'1')
       IF (DG_CONT.AND.LandEssential) THEN
          call logMessage(ECHO,'DG_CONT: land boundaries with IBTYPE '//
      &      '20/21 impose zero normal velocity as IBTYPE 0/1.')
@@ -2443,6 +2447,25 @@
                   IF(IBTYPE(K).EQ.20) LBCODEI(JGW)=0
                   IF(IBTYPE(K).EQ.21) LBCODEI(JGW)=1
                ENDIF
+               ! DG continuity: specified-flux (river) boundaries 2, 22 and 52.
+               ! 22 and 52 are natural in the GWCE; with DG_CONT the DG flux
+               ! edges carry the flux, so momentum imposes it as an essential
+               ! normal velocity. The tangential velocity is set to zero
+               ! (LBCODEI 12): at a subcritical inflow it must be specified
+               ! too, and with free slip it grows along the inlet and drives a
+               ! spurious jet (tests/dgcg river_channel).
+               ! ADCIRC_DG_FLUXSLIP=1 keeps free tangential slip (LBCODEI 2).
+               ! IBTYPE 52 is plain specified flux (no radiation).
+               IF (DG_CONT) THEN
+                  SELECT CASE(IBTYPE(K))
+                  CASE(2,22,52)
+                     IF (FluxSlip) THEN
+                        LBCODEI(JGW)=2
+                     ELSE
+                        LBCODEI(JGW)=12
+                     ENDIF
+                  END SELECT
+               ENDIF
                if (C2DDI.eqv..true.) then
                   IF((COSTHETA.GT.COSTSET).AND.(CROSS.GT.0.0)) THEN
                      IF(LBCODEI(JGW).EQ.0) LBCODEI(JGW)=10
@@ -2829,6 +2852,13 @@ Csb...
       NVEL=JGW
       NVELME=JME
 
+!     DG_CONT: every boundary condition in momentum is essential, so a node
+!     listed in two segments that are not consecutive in fort.14 (e.g. a
+!     river segment whose end node also starts a land segment) would be
+!     rotated twice. Keep one entry per node; a specified-flux entry takes
+!     precedence, as ADCIRC does for consecutive overlapping segments.
+      IF (DG_CONT) CALL dedupMomentumBoundary()
+
 !.....TRANSFER FLOW BOUNDARY INFORMATION INTO NODAL ARRAYS
       DO I=1,NP
          LBArray_Pointer(I)=-1
@@ -2964,6 +2994,88 @@ Csb...
 
 !     ------------------------------------------------------------------
       end subroutine initializeBoundaries
+C-----------------------------------------------------------------------
+C     dedupMomentumBoundary
+C
+C     DG_CONT only. Remove repeated nodes from the momentum boundary list
+C     ME2GW, keeping one entry per node by priority: specified flux
+C     (LBCODEI 2/12) > other special conditions (barriers, radiation,
+C     zero gradient, ...) > essential land (0/1/10/11) > natural land
+C     (20/21). Ties keep the first entry.
+C
+C     Exception at river/land junctions: if the node also ends a land
+C     segment whose normal there is nearly parallel to the river normal
+C     (an inlet in a straight coastline), the land condition is kept. The
+C     river condition would impose an inflow velocity normal to the wall,
+C     and the linear velocity would then drain the element next to the
+C     zero-flux land edge: the corner drops by 0.5 m and drives a spurious
+C     2.5 m/s return flow (adcirc_rivers). Where the normals differ (e.g. a
+C     channel inlet meeting its side walls at 90 degrees) LBCODEI 12 already
+C     gives zero velocity normal to the wall, and the river entry is kept.
+C     All GWCE entries are checked, so this also overrides ADCIRC's own
+C     choice for consecutive overlapping segments.
+C-----------------------------------------------------------------------
+      subroutine dedupMomentumBoundary()
+      use boundaries, only : NVEL, NVELME, ME2GW, NBV, LBCODEI,
+     &   CSII, SIII
+      implicit none
+      integer, allocatable :: slot(:)
+      integer :: J, I, N, nkeep, ndup, nland
+      real(8), parameter :: collinear = 0.7071d0 ! |cos| above 45 deg
+      nkeep = 0
+      ndup = 0
+      nland = 0
+      allocate(slot(NP))
+      slot = 0
+      DO J=1,NVELME
+         I=ME2GW(J)
+         N=NBV(I)
+         IF (slot(N).GT.0) THEN
+            ndup=ndup+1
+            IF (rank(LBCODEI(I)).GT.rank(LBCODEI(ME2GW(slot(N)))))
+     &         ME2GW(slot(N))=I
+         ELSE
+            nkeep=nkeep+1
+            ME2GW(nkeep)=I
+            slot(N)=nkeep
+         ENDIF
+      END DO
+      NVELME=nkeep
+      DO I=1,NVEL
+         N=NBV(I)
+         IF (slot(N).EQ.0) CYCLE
+         J=ME2GW(slot(N))
+         IF (rank(LBCODEI(J)).NE.3) CYCLE
+         IF (rank(LBCODEI(I)).GT.1) CYCLE
+         IF (ABS(CSII(I)*CSII(J)+SIII(I)*SIII(J)).GT.collinear) THEN
+            ME2GW(slot(N))=I
+            nland=nland+1
+         ENDIF
+      END DO
+      deallocate(slot)
+      IF (ndup.GT.0.OR.nland.GT.0) THEN
+         write(scratchMessage,'(a,i0,a,i0,a)') 'DG_CONT: removed ',ndup,
+     &      ' repeated node(s) from the momentum boundary list; ',nland,
+     &      ' river/land junction node(s) in a straight coast use the'//
+     &      ' land condition.'
+         call allMessage(INFO,scratchMessage)
+         WRITE(16,'(a)') trim(scratchMessage)
+      ENDIF
+      contains
+      integer function rank(code)
+      integer, intent(in) :: code
+      select case(code)
+      case(2,12)
+         rank = 3
+      case(0,1,10,11)
+         rank = 1
+      case(20,21)
+         rank = 0
+      case default
+         rank = 2
+      end select
+      end function rank
+      end subroutine dedupMomentumBoundary
 !     ------------------------------------------------------------------
 
 !     ------------------------------------------------------------------

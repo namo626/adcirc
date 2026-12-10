@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summarize a DG-CG test run.
 
-    python3 analyze.py RUNDIR [--case lake_at_rest|bowl|beach|seiche|quarterannular|resonant_gulf]
+    python3 analyze.py RUNDIR [--case lake_at_rest|bowl|beach|seiche|quarterannular|resonant_gulf|river_channel|river_dry]
 
 Always reports the mass-balance diagnostic (dg_mass_balance.txt, written when
 the run used ADCIRC_DG_MASSCHECK=1) and whether ADCIRC finished. With --case
@@ -280,6 +280,57 @@ def analyze_rain_plane(run, x, y, dp, h0):
               f"{math.sqrt(se / sh):7.3f} {q:10.3e} {qe:10.3e} {ndry:5d}")
 
 
+def analyze_river(run, x, y, dp, h0, dry):
+    """Steady backwater profile and discharge for river_channel / river_dry.
+    Errors use the nodes with x >= 500 m (the inlet boundary layer is
+    excluded). Discharge is the mean nodal u*H over the grid column nearest
+    each station; it should approach RIVER_Q once steady."""
+    print(f"  {'t(h)':>5s} {'L2(zeta)':>9s} {'max|err|':>9s} {'zeta(0)':>8s} {'exact':>8s} "
+          f"{'q(2km)':>7s} {'q(5km)':>7s} {'q(9km)':>7s} {'n_dry':>5s}")
+    xs = sorted(set(round(v, 6) for v in x))
+    advect = nolica_from_fort15(run) != 0
+    exact = dict(zip(xs, gen_cases.river_steady(xs, dry, advect=advect)))
+    if not advect:
+        print("  NOLICA=0: exact profile without advection")
+    ze = [exact[round(v, 6)] for v in x]
+    cols = []
+    for xq in (2000.0, 5000.0, 9000.0):
+        xc = min(xs, key=lambda v: abs(v - xq))
+        cols.append([i for i, xi in enumerate(x) if round(xi, 6) == xc])
+    vel = {t: v for t, _, v in read_ascii_global(os.path.join(run, "fort.64"), 2)}
+    for t, _, vals in read_ascii_global(os.path.join(run, "fort.63"), 1):
+        if t <= 0:
+            continue
+        se = emax = 0.0
+        n = ndry = 0
+        for i, (z,) in enumerate(vals):
+            if z == DRY:
+                ndry += 1
+                continue
+            if x[i] >= 500.0:
+                e = z - ze[i]
+                se += e * e
+                emax = max(emax, abs(e))
+                n += 1
+        z0 = [vals[i][0] for i, xi in enumerate(x) if xi == 0.0 and vals[i][0] != DRY]
+        z0 = sum(z0) / len(z0) if z0 else float("nan")
+        uv = vel.get(t)
+        qs = []
+        for col in cols:
+            w = [uv[i][0] * (vals[i][0] + dp[i]) for i in col if vals[i][0] != DRY] if uv else []
+            qs.append(sum(w) / len(w) if w else float("nan"))
+        print(f"  {t / 3600:5.1f} {math.sqrt(se / max(n, 1)):9.2e} {emax:9.2e} {z0:8.4f} "
+              f"{exact[0.0]:8.4f} " + " ".join(f"{q:7.3f}" for q in qs) + f" {ndry:5d}")
+
+
+def nolica_from_fort15(run):
+    for line in open(os.path.join(run, "fort.15")):
+        if line.split("!")[-1].strip().startswith("NOLICA") and \
+                not line.split("!")[-1].strip().startswith("NOLICAT"):
+            return int(line.split()[0])
+    return 1
+
+
 def h0_from_fort15(run):
     for line in open(os.path.join(run, "fort.15")):
         if "H0" in line.split("!")[-1]:
@@ -295,7 +346,7 @@ def main():
     title, x, y, dp = read_fort14(os.path.join(a.run, "fort.14"))
     case = a.case or next((c for c in ("lake_at_rest", "parabolic_bowl", "sloping_beach",
                                        "quarter_annulus", "rain_basin", "rain_plane",
-                                       "resonant_gulf")
+                                       "resonant_gulf", "river_channel", "river_dry")
                            if title.startswith(c)), None)
     print(f"{a.run}: {title}")
     print(f"  finished normally      {finished(a.run)}")
@@ -313,6 +364,8 @@ def main():
         analyze_rain_basin(a.run)
     elif case in ("rain_plane", "rain_plane_stop"):
         analyze_rain_plane(a.run, x, y, dp, h0)
+    elif case in ("river_channel", "river_dry"):
+        analyze_river(a.run, x, y, dp, h0, case == "river_dry")
 
 
 if __name__ == "__main__":

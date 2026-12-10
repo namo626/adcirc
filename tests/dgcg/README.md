@@ -42,6 +42,9 @@ from [adcirc-testsuite](https://github.com/adcirc/adcirc-testsuite).
 | `rain_plane` | generated | rain on a dry 200 m plane (slope 0.005) draining over a ramp into a closed reservoir; kinematic-wave solution h = min(R t, (R x/α)^{3/5}), α = √S₀/n on the plane | Manning n = 0.03 (fort.13) |
 | `katrina` | testsuite `adcirc_katrina-2d` (only fort.15 committed) | real storm: western North Atlantic / Gulf mesh (8303 nodes), NWS=12 OWI wind and pressure, 8 tidal constituents on the open boundary, Coriolis, IBTYPE 20/21 coastline, 14 days | quadratic, Cd 0.0025 |
 | `resonant_gulf` | generated | flat 315 km × 40 km channel, 100 m deep, closed at the head, M2 elevation (0.1 m) at the mouth; linear (NOLIFA=0, NOLICA=0). At 0.9 of a quarter wavelength the head amplitude is 6.1× the forcing, so numerical damping shows up strongly. Exact: Z = A cos(kx)/cos(kL), k² = (ω² − iωτ)/(gh). 48 cycles | linear, τ = 1e-5 s⁻¹ |
+| `river_channel` | generated | river inflow: 10 km × 1 km channel, flat 5 m bed, 2 m²/s through an IBTYPE 22 inlet at x = 0, ζ = 0 at x = 10 km, walls along the sides. Exact: steady 1D backwater profile with advection (`gen_cases.river_steady`), q = 2 m²/s | quadratic 0.0025 |
+| `river_dry` | generated | `river_channel` with the bed rising to 1 m above datum at the inlet, so the upstream 1.7 km (including the inlet) starts dry and the river has to wet it | quadratic 0.0025 |
+| `rivers` | testsuite `adcirc_rivers` (only fort.15 committed) | two IBTYPE 52 rivers (0 and 10 m²/s) entering a mostly dry delta (6509 nodes, 76% of nodes start dry), ICS=2, 5 days | none (CF = 0, as in the suite) |
 | `irene` | testsuite `adcirc_irene_holland_new` (only fort.15 committed; fort.14 needs a fix, see below) | real storm in a closed basin (Pamlico/Albemarle Sounds, 1069 nodes): NWS=8 Holland vortex, no open boundary, so volume is exactly constant; wind-driven drying of up to 17% of the nodes, 9 days | Manning n = 0.012 (fort.13) |
 
 Changes to `shinnecock` relative to the suite: `IM=4`, `NTIP=0` and `NTIF=0`
@@ -61,6 +64,7 @@ Then apply the Irene mesh fix:
 python3 tools/fetch_testsuite.py adcirc_katrina-2d cases/katrina --skip fort.15 control fort.33
 python3 tools/fetch_testsuite.py adcirc_irene_holland_new cases/irene --skip fort.15 control adcirc bal092011.dat
 python3 tools/merge_land_segments.py cases/irene/fort.14 --write
+python3 tools/fetch_testsuite.py adcirc_rivers cases/rivers --skip fort.15 control
 ```
 
 `run_case.sh` and `run_case_mpi.sh` now copy `fort.2*` (met forcing) along with
@@ -344,6 +348,97 @@ Results (serial; 4 MPI ranks match bitwise in fort.63):
   immobile depression storage that starves the elements below it. For pluvial
   runs, H0 sets the accuracy of the recession. **Use H0 ≈ 1e-4 m for rain
   runs**; letting thin dry elements drain is left as possible future work.
+
+## Rivers (specified-flux boundaries)
+
+Specified normal flux boundaries (IBTYPE 2, 12, 22 and 52, and the baroclinic
+1xx variants) work with `DG_CONT`. fort.15 periodic constituents (`NFFR > 0`)
+and fort.20 time series (`NFFR = 0`) both work, with the `DRAMPExtFlux` ramp.
+
+- **Continuity.** `FLOW_EDGE_HYDRO` sets the outward edge flux to −Q_N, with
+  Q_N (positive into the domain, per unit width) linear along the edge between
+  its two nodes. Q_N is ADCIRC's `QN1`, the flux at tⁿ computed by
+  `applyFluxBoundaryConditions`, so the DG step and momentum see the same
+  forcing and ramp. `CREATE_EDGE_DATA` stores the flow-boundary indices of each
+  flux edge's nodes in `NFEDQ`. With ICS=2 the flux is scaled by
+  √((SFAC·n_x)² + n_y²), so the physical discharge is exact. Net outflow
+  is clipped to the water above H0 in the element: a dry element takes inflow
+  (a river can wet a dry channel) but gives nothing.
+- **Momentum.** 2, 22 and 52 become LBCODEI 12: essential normal velocity
+  −QN2/H2 and **zero tangential velocity**. A subcritical inflow needs the
+  tangential velocity specified too. With free slip (LBCODEI 2,
+  `ADCIRC_DG_FLUXSLIP=1`) the tangential velocity at the `river_channel` inlet
+  grows to −2 m/s and drives a jet along one wall, and the L2 error in ζ is
+  7.4e-3 instead of 1.4e-4. The normal velocity is **capped at √(gH)**. A
+  specified flux can only set a subcritical inflow; on a thin film Q/H is
+  supercritical. In `river_dry` the inlet is dry when the river starts, and
+  without the cap the node next to it reached 20 m/s at t = 770 s and the run
+  aborted. Upwinding all advection (`ADCIRC_DG_ADVUPWIND=all`) did not help,
+  but turning advection off did. The DG edges still inject the full Q, so the
+  inlet depth builds until the cap stops acting. In `river_channel` the cap
+  never acts: the output is bitwise unchanged.
+- **IBTYPE 52** is plain specified flux. The radiation term and
+  `FluxSettlingTime` are ignored. With fort.20, 52 nodes need a line in each
+  snapshot, as adcprep (`PREP20`) already assumes. IBTYPE 32 is rejected at
+  start-up.
+- **Junction nodes.** A river segment's end node is usually also the end of a
+  land segment. ADCIRC drops the repeated node from the momentum list only
+  when the two segments are consecutive in fort.14. In `adcirc_rivers` they are
+  not, and both entries would be essential, which rotates the node twice.
+  Under `DG_CONT`, `dedupMomentumBoundary` (`mesh.F`) keeps one entry per node,
+  by priority: flux > other special types > essential land > natural land.
+  **Exception:** if the land normal at the junction is within 45° of the
+  river normal (an inlet cut into a straight coastline, as in
+  `adcirc_rivers`), the land condition wins. With the river condition, the
+  junction node got the full inflow velocity normal to the wall. The linear
+  velocity then drained the element next to the zero-flux land edge: ζ fell
+  0.4–0.5 m at both ends of the inlet, the wall node beyond dried, and a
+  2.5 m/s return flow ran along the shoal toward the corner (no advection in
+  that run, so nothing physical drives it). In `river_channel` the inlet meets
+  the side walls at 90°: LBCODEI 12 already gives zero velocity normal to the
+  wall there, so the river entry is kept and the runs are unchanged.
+- **Cold start.** `QN1 = 0` at the first step, so the first DG step injects
+  nothing. With a ramp this does not matter.
+
+Results (serial, dx = 100 m unless noted; steady state at 23 h; L2 and max
+over x ≥ 500 m):
+
+| Run | max \|global err\|/V0 | max \|r_K\|/A_K | L2(ζ) | max\|err\| | ζ(0) vs exact | q at 2/5/9 km |
+|---|---|---|---|---|---|---|
+| `river_channel` | 6.4e-15 | 1.3e-16 m | 1.4e-4 m | 4.2e-4 m | 0.0796 / 0.0799 | 2.000 / 2.000 / 2.000 |
+| `river_channel` dx = 50 | 1.1e-14 | 1.3e-16 m | 6.5e-5 m | 1.9e-4 m | 0.0797 / 0.0799 | 2.000 / 2.000 / 2.000 |
+| `river_dry` | 1.1e-14 | 3.0e-16 m | 2.0e-3 m | 1.3e-2 m | 2.161 / 2.194 | 1.998 / 1.997 / 2.000 |
+| `river_dry` dx = 50 | 1.7e-14 | 3.0e-16 m | 9.2e-4 m | 6.9e-3 m | 2.180 / 2.194 | 1.999 / 1.999 / 2.000 |
+| `river_dry`, NOLICA=0 (exact without advection) | 1.3e-14 | 2.9e-16 m | 3.1e-3 m | 1.6e-2 m | 2.165 / 2.196 | 1.994 / 1.996 / 1.999 |
+
+Both cases converge at about first order in dx. The largest error in
+`river_dry` is at the inlet, where the bed slopes and the flow starts on dry
+ground. The same `river_channel` with the flux from a fort.20 time series
+(`NFFR = 0`, constant 2 m²/s) matches the constituent run bitwise.
+
+`rivers` (testsuite `adcirc_rivers`, IBTYPE 52 as plain flux, 5 days, DT = 4 s):
+serial 715 s, 4 ranks 280 s, and serial vs 4 ranks identical (fort.63/64
+difference 0, no wet/dry mismatches). Max |global err|/V0 6e-15, max
+|r_K|/A_K 2.5e-16 m. Against the suite's GWCE control output (`control/`,
+fetched with `fetch_testsuite.py adcirc_rivers/control`), which uses 52 with
+radiation:
+
+| t | rms ζ diff | max \|diff\| | mean ζ DG / GWCE |
+|---|---|---|---|
+| 12 h | 0.19 m | 0.46 m | 0.147 / 0.009 |
+| 24 h | 0.22 m | 0.56 m | 0.161 / 0.008 |
+| 72 h | 0.016 m | 0.16 m | 0.007 / 0.007 |
+| 120 h | 0.017 m | 0.19 m | 0.005 / 0.007 |
+
+Wet nodes 1549 in both. Max elevation: 1.04 m (DG) vs 0.98 m (GWCE), rms
+difference 0.04 m. The early difference is the start-up transient: the flux
+ramps to 22,000 m³/s in about 0.1 day. In GWCE the 52 radiation term lets the
+start-up waves out through the river boundaries. Plain flux reflects them, and
+in this frictionless run they ring as a basin seiche of about ±0.1 m that is
+still visible at 5 days (all nodes move together). The largest late
+differences are at the wall nodes next to the inlet (332, 518). Before the
+junction exception the corners were 0.5 m off and 2 wall nodes were dry
+(rms 0.03 m at 120 h).
 
 ## Web monitor
 

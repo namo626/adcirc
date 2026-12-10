@@ -30,6 +30,10 @@ resonant_gulf  Flat 315 km channel, closed at the head, M2 elevation at the mout
                linear with linear friction; 0.9 of a quarter wavelength, so the head
                amplitude is 6.1x the forcing and sensitive to numerical damping.
                Exact: Z = A cos(kx)/cos(kL).
+river_channel  River inflow (2 m^2/s, IBTYPE 22) into a 10 km x 1 km channel with
+               quadratic friction and zeta = 0 at the outlet. Exact: steady 1D
+               backwater profile (river_steady).
+river_dry      The same with the upstream 1.7 km, including the inlet, dry at t=0.
 """
 import argparse
 import cmath
@@ -165,9 +169,11 @@ def write_fort13(path, mesh, title, eta0):
 # --------------------------------------------------------------------------
 def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
                  dramp=0.0, nodal_attrs=(), tide=None, tau=0.0, nolifa=2,
-                 nolibf=0, rain=None, rain_momentum=True, rain_stop=None):
+                 nolibf=0, rain=None, rain_momentum=True, rain_stop=None, flux=None):
     """tide: None or (amplitude, period_s, n_open_nodes) for one constituent.
-    rain: None, or a constant rain rate in mm/hr (IM=5 plus &dgRainControl)."""
+    rain: None, or a constant rain rate in mm/hr (IM=5 plus &dgRainControl).
+    flux: None, or the steady normal flux (m^2/s, positive into the domain) at
+    each specified-flux boundary node, in fort.14 order (NFFR=1, zero frequency)."""
     nwp = len(nodal_attrs)
     L = []
 
@@ -221,6 +227,13 @@ def write_fort15(path, title, dt, rnday, h0, nspool, *, nolica=1, nramp=0,
         for _ in range(nopen):
             L.append(f"{amp} 0.0")
     add("110.0", "ANGINN")
+    if flux is not None:
+        add("1", "NFFR")
+        add("STEADY", "FBOUNTAG")
+        add("0.0 1.0 0.0", "FAMIGT FFF FFACE")
+        add("STEADY", "ALPHA")
+        for q in flux:
+            L.append(f"{q} 0.0")
     add("0 0.0 0.0 0", "NOUTE TOUTSE TOUTFE NSPOOLE")
     add("0", "NSTAE")
     add("0 0.0 0.0 0", "NOUTV TOUTSV TOUTFV NSPOOLV")
@@ -545,11 +558,92 @@ def case_rain_plane_stop(outdir, dx=5.0, h0=1e-3, rain=100.0):
     return info
 
 
+# River inflow into a straight channel
+RIVER_LX, RIVER_LY = 10000.0, 1000.0
+RIVER_Q = 2.0        # inflow per unit width (m^2/s)
+RIVER_CD = 0.0025    # quadratic drag coefficient
+
+
+def river_bed_depth(x, dry):
+    """DP (positive down). Flat 5 m, or (dry) rising from 5 m at the outlet
+    (x = Lx) to 1 m above the datum at the inlet (x = 0)."""
+    return 5.0 - 6.0 * (1.0 - x / RIVER_LX) if dry else 5.0
+
+
+def river_steady(xs, dry, q=RIVER_Q, cd=RIVER_CD, n=4000, advect=True):
+    """Steady 1D backwater profile zeta(x) for the river cases: zeta = 0 at
+    x = Lx and, with u = q/H, H = DP + zeta, a = q^2/H^3,
+        (g - a) dzeta/dx = -cd a + a dDP/dx      (advect=True, NOLICA=1)
+              g dzeta/dx = -cd a                 (advect=False, NOLICA=0).
+    Integrated upstream with RK4; returns zeta at the points xs."""
+    def f(x, z):
+        H = river_bed_depth(x, dry) + z
+        dddx = 6.0 / RIVER_LX if dry else 0.0
+        a = q * q / H**3
+        if not advect:
+            return -cd * a / G
+        return (-cd * a + a * dddx) / (G - a)
+    h = -RIVER_LX / n
+    xg, zg = [RIVER_LX], [0.0]
+    x, z = RIVER_LX, 0.0
+    for _ in range(n):
+        k1 = f(x, z)
+        k2 = f(x + h / 2, z + h / 2 * k1)
+        k3 = f(x + h / 2, z + h / 2 * k2)
+        k4 = f(x + h, z + h * k3)
+        z += h / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+        x += h
+        xg.append(x)
+        zg.append(z)
+    xg.reverse()
+    zg.reverse()
+    out = []
+    for xi in xs:
+        k = min(max(int((xi - xg[0]) / (-h)), 0), n - 1)
+        w = (xi - xg[k]) / (xg[k + 1] - xg[k])
+        out.append(zg[k] + w * (zg[k + 1] - zg[k]))
+    return out
+
+
+def case_river_channel(outdir, dx=100.0, h0=0.01, dry=False, ibtype=22, rnday=1.0):
+    """10 km x 1 km channel with quadratic friction. Steady river inflow
+    RIVER_Q (m^2/s) through a specified-flux boundary at x = 0 (IBTYPE
+    `ibtype`), zeta = 0 at x = Lx, walls along y = 0 and y = Ly. Flat 5 m
+    bed, or (dry=True) a bed rising to 1 m above the datum at the inlet so
+    the upstream 1.7 km starts dry. Runs to the steady backwater profile."""
+    nx, ny = round(RIVER_LX / dx), max(2, round(RIVER_LY / dx))
+    m = Mesh(0, RIVER_LX, 0, RIVER_LY, nx, ny, jitter=0.2, seed=17)
+    # CCW: south wall, outlet, north wall, river inlet. The inlet's last node
+    # (0,0) is also the first node of the south wall, which is not the
+    # segment before it (tests the momentum-list de-duplication).
+    south = [m.nid(i, 0) for i in range(nx + 1)]
+    outlet = [m.nid(nx, j) for j in range(ny + 1)]
+    north = [m.nid(i, ny) for i in range(nx, -1, -1)]
+    inlet = [m.nid(0, j) for j in range(ny, -1, -1)]
+    title = f"river_{'dry' if dry else 'channel'} dx={dx:g} ibtype={ibtype}"
+    m.write_fort14(os.path.join(outdir, "fort.14"), title,
+                   lambda x, y: river_bed_depth(x, dry),
+                   open_bnd=[outlet], land_bnd=[(0, south), (0, north), (ibtype, inlet)])
+    dt = round(0.15 * dx / (math.sqrt(G * 5.0) + 2.0), 3)
+    write_fort15(os.path.join(outdir, "fort.15"), title, dt, rnday, h0,
+                 nspool=max(1, round(3600 / dt)), nolica=1, nramp=1, dramp=0.1,
+                 tide=(0.0, 86400.0, len(outlet)), nolibf=1, tau=RIVER_CD,
+                 flux=[RIVER_Q] * len(inlet))
+    return dict(dt=dt, nsteps=round(rnday * 86400 / dt), ne=len(m.elems), np=len(m.x),
+                inflow_m3s=RIVER_Q * RIVER_LY)
+
+
+def case_river_dry(outdir, dx=100.0, h0=0.01):
+    """river_channel with the upstream reach initially dry."""
+    return case_river_channel(outdir, dx=dx, h0=h0, dry=True)
+
+
 CASES = {"lake_at_rest": case_lake_at_rest, "bowl": case_bowl, "beach": case_beach,
          "beach_fric": case_beach_fric,
          "annulus": case_annulus, "rain_basin": case_rain_basin,
          "rain_plane": case_rain_plane, "rain_basin_stop": case_rain_basin_stop,
-         "rain_plane_stop": case_rain_plane_stop, "resonant_gulf": case_resonant_gulf}
+         "rain_plane_stop": case_rain_plane_stop, "resonant_gulf": case_resonant_gulf,
+         "river_channel": case_river_channel, "river_dry": case_river_dry}
 
 
 def main():

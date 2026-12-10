@@ -8,8 +8,13 @@ cases/*_dx*/
 cases/annulus/
 cases/resonant_gulf/
 cases/beach_fric/
+cases/rain_*/
+cases/river_channel/
+cases/river_dry/
 # adcirc-testsuite storm cases: only fort.15 is committed (see README)
 cases/katrina/*
 !cases/katrina/fort.15
 cases/irene/*
 !cases/irene/fort.15
+cases/rivers/*
+!cases/rivers/fort.15

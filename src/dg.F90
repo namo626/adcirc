@@ -9,7 +9,7 @@ MODULE DG
    public :: rhs_ze, g2root, slopeflag
    public :: phi_corner, el_count, eletab, leq, nleq, nleqg
    public :: atvd, btvd, dtvd, nrk
-   public :: needn, qnph_dg, qnam_dg, MAX_BOA_DT, nedno
+   public :: needn, MAX_BOA_DT, nedno
    public :: sinnx, cosnx, hb, xlen, nedsd, niedn, nagp, xfac, yfac
    public :: dbathdx, bath, srfac, sfac_elem, phi_area, negp, phi_edge
    public :: wegp, bathed, sfaced, xegp, emo_dg, efa_dg
@@ -17,7 +17,7 @@ MODULE DG
    public :: mned, nedges
    public :: psi2, psi3, psi1, etiminc_dg
    public :: edgeq, nfeds, qtratio
-   public :: nfedn, fluxtype, jumpX, jumpY
+   public :: nfedn, nfedq, fluxtype, jumpX, jumpY
    public :: ocean_p_mode, ob_noadv, trace_node, front_noadv, front_node
    public :: lim_skip_front, lim_wet_only, lim_noflat_tol, lim_noflat_keep, lim_mode
    public :: adv_upwind
@@ -87,7 +87,7 @@ MODULE DG
    protected :: M_inv, dbathdy, needs, nieds, dofh, pa
    protected :: psi2, psi3, psi1, etiminc_dg
    protected :: edgeq, nfeds, qtratio
-   protected :: nfedn
+   protected :: nfedn, nfedq
 
    public :: prep_DG, nodal_to_modal, nodal_to_quad_points, modal_to_nodal
 
@@ -168,6 +168,9 @@ MODULE DG
    INTEGER, ALLOCATABLE :: NEDEL(:, :), NEDNO(:, :), NEDSD(:, :)
    INTEGER, ALLOCATABLE :: NIEDN(:), NLEDN(:), NEEDN(:)
    INTEGER, ALLOCATABLE :: NFEDN(:), NREDN(:), NEBEDN(:), NIBEDN(:)
+   ! Flow boundary (NVEL) indices of the two nodes of each specified-flux
+   ! edge NFEDN(L); FLOW_EDGE_HYDRO reads the normal flux QN1 there
+   INTEGER, ALLOCATABLE :: NFEDQ(:, :)
    INTEGER, ALLOCATABLE :: NIBSEGN(:, :)
    INTEGER, ALLOCATABLE :: NEBSEGN(:)
    INTEGER, ALLOCATABLE :: EL_NBORS(:, :)
@@ -205,7 +208,6 @@ MODULE DG
    REAL(SZ), ALLOCATABLE :: WATER_DEPTH_OLD(:, :), WATER_DEPTH(:, :)
    REAL(SZ), ALLOCATABLE :: ADVECTQX(:), ADVECTQY(:)
    REAL(SZ), ALLOCATABLE :: SOURCEQX(:), SOURCEQY(:)
-   REAL(SZ), ALLOCATABLE :: QNAM_DG(:, :, :), QNPH_DG(:, :, :)
    REAL(SZ), ALLOCATABLE :: RHS_ZE(:, :, :)
    REAL(SZ), ALLOCATABLE :: XAGP(:, :), YAGP(:, :), WAGP(:, :)
    REAL(SZ), ALLOCATABLE :: XEGP(:, :),  WEGP(:, :)
@@ -362,6 +364,7 @@ CONTAINS
       ALLOCATE (NEBSEGN(MNED))
       ALLOCATE (NIEDN(MNED), NLEDN(MNED), NEEDN(MNED))
       ALLOCATE (NFEDN(MNED), NREDN(MNED), NIBEDN(MNED), NEBEDN(MNED))
+      ALLOCATE (NFEDQ(2, MNED))
       ALLOCATE (NCOUNT(MNED))
       ALLOCATE (COSNX(MNED), SINNX(MNED), XLEN(MNED))
       ALLOCATE (Q_HAT(MNED))
@@ -376,11 +379,6 @@ CONTAINS
       ALLOCATE (VFA_DG(MNBFR, NEEDS + 2, 2), VMO_DG(MNBFR, NEEDS + 2, 2))
       RETURN
    end subroutine ALLOC_DG1
-
-   SUBROUTINE ALLOC_DG2()
-      ALLOCATE (QNAM_DG(MNFFR, NFEDS, 2), QNPH_DG(MNFFR, NFEDS, 2))
-      RETURN
-   end subroutine ALLOC_DG2
 
    SUBROUTINE ALLOC_DG3()
       ALLOCATE (QIB(MNP))
@@ -545,7 +543,7 @@ CONTAINS
       REAL(SZ), Allocatable :: PTS(:, :), WTS(:), PT(:)
       real(sz) :: R
       integer :: ELEM, ADDGP, NEDGS
-      integer :: phh, DIM, NQEDS
+      integer :: phh, DIM
       Real(SZ), allocatable :: XBCbt(:), YBCbt(:), radial(:), XB(:), YB(:), &
                                l2e(:)
       Real(SZ), allocatable :: hbo(:, :, :), &
@@ -749,50 +747,9 @@ CONTAINS
          END DO
       END IF
 
-      !.....Re-arrange non-zero flow specified boundary segment data for DG
-
-      IF (NFEDS > 0) THEN
-         CALL ALLOC_DG2()
-         II = 1
-         JJ = 1
-         DO I = 1, MNFFR
-            IF (NFFR == 0) THEN
-               QTRATIO_DG = (TIMEDG - QTIME1)/FTIMINC
-               NQEDS = 0
-               DO J = 1, NVEL
-                  IF ((LBCODEI(J) == 2) .OR. (LBCODEI(J) == 12) &
-                      .OR. (LBCODEI(J) == 22)) THEN
-                     NQEDS = NQEDS + 1
-                     IF (NQEDS <= NFEDS) THEN
-                        QNAM_DG(1, NQEDS, 1) = (QNIN1(J) + &
-                                                QTRATIO_DG*(QNIN2(J) - QNIN1(J)))
-                        QNPH_DG(1, NQEDS, 1) = 0.D0
-                        QNAM_DG(1, NQEDS, 2) = (QNIN1(J + 1) + &
-                                                QTRATIO_DG*(QNIN2(J + 1) - QNIN1(J + 1)))
-                        QNPH_DG(1, NQEDS, 2) = 0.D0
-                     END IF
-                  END IF
-               END DO
-            ELSE
-               DO J = 1, NBOU
-                  IF ((ibtype_orig(J) == 2) .OR. (ibtype_orig(J) == 12) &
-                      .OR. (ibtype_orig(J) == 22)) THEN
-                     DO K = 1, NVELL(J) - 1
-                        QNAM_DG(I, II, 1) = QNAM(I, JJ)
-                        QNAM_DG(I, II, 2) = QNAM(I, JJ + 1)
-                        QNPH_DG(I, II, 1) = QNPH(I, JJ)
-                        QNPH_DG(I, II, 2) = QNPH(I, JJ + 1)
-                        II = II + 1
-                        JJ = JJ + 1
-                     END DO
-                     JJ = JJ + 1
-                  END IF
-               END DO
-               II = 1
-               JJ = 1
-            END IF
-         END DO
-      END IF
+      !.....Specified-flux edges (NFEDN) read the normal flux QN1 at their
+      !.....flow boundary nodes NFEDQ directly (FLOW_EDGE_HYDRO), so no
+      !.....per-edge copy of the flux forcing is needed.
 
       !.....If there are internal barriers allocate some stuff
 
@@ -1958,6 +1915,7 @@ CONTAINS
       use mesh, only: NM, NE, neitabele, nneighele
       use boundaries, only: nvel, ibconn, nvell, nbou, nope, nvdll, nbdv, &
                             nbv, nbvv, lbcodei, ibtype_orig
+      use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
       IMPLICIT NONE
 
       !.....Declare local variables
@@ -1968,7 +1926,7 @@ CONTAINS
       !--
       INTEGER :: I1, I2,  II, LED(2, 3), n1, n2, n3
       INTEGER :: NERR, NN1, NN2
-      INTEGER :: IERROR
+      INTEGER :: IERROR, KOFF, IBT
 
       ! namo - for adcirc
       !nndel = nodele
@@ -2129,7 +2087,8 @@ CONTAINS
                IF ((IBTYPE_ORIG(K) == 0) .OR. (IBTYPE_ORIG(K) == 3) .OR. &
                    (IBTYPE_ORIG(K) == 2) .OR. (IBTYPE_ORIG(K) == 12) .OR. &
                    (IBTYPE_ORIG(K) == 13) .OR. (IBTYPE_ORIG(K) == 20) .OR. &
-                   (IBTYPE_ORIG(K) == 22) .OR. (IBTYPE_ORIG(K) == 23)) THEN
+                   (IBTYPE_ORIG(K) == 22) .OR. (IBTYPE_ORIG(K) == 23) .OR. &
+                   (IBTYPE_ORIG(K) == 52)) THEN
                   DO IED = 1, NVELL(K) - 1
                      N1 = NBVV(K, IED)
                      N2 = NBVV(K, IED + 1)
@@ -2207,7 +2166,17 @@ CONTAINS
 
       JNMM = 0
       ONE_OR_TWO = 1
+      KOFF = 0 ! flow boundary (NVEL) index before segment K
       DO K = 1, NBOU
+         ! Baroclinic variants (1xx) of the flux types are flux edges too:
+         ! initializeBoundaries maps them to 2/12/22/52 for momentum.
+         IBT = IBTYPE_ORIG(K)
+         IF (IBT >= 100) IBT = IBT - 100
+         IF (IBT == 32) THEN
+            CALL terminate(exit_code=ADCIRC_EXIT_FAILURE, message= &
+                           'DG continuity does not support IBTYPE 32 (flux with '// &
+                           'radiation) boundaries')
+         END IF
          !sb-
          DO IED = 1, NVELL(K) - 1
             !--
@@ -2246,10 +2215,20 @@ CONTAINS
                         NLEDN(NLEDS) = JED
                      END IF
 
-                     IF ((IBTYPE_ORIG(K) == 2) .OR. (IBTYPE_ORIG(K) == 12) .OR. &
-                         (IBTYPE_ORIG(K) == 22)) THEN
+                     ! Specified normal flux (rivers). IBTYPE 52 is treated
+                     ! as plain specified flux: its radiation term is ignored.
+                     IF ((IBT == 2) .OR. (IBT == 12) .OR. &
+                         (IBT == 22) .OR. (IBT == 52)) THEN
                         NFEDS = NFEDS + 1
                         NFEDN(NFEDS) = JED
+                        NFEDQ(1, NFEDS) = KOFF + IED
+                        NFEDQ(2, NFEDS) = KOFF + IED + 1
+                        IF ((NBV(KOFF + IED) /= N1) .OR. &
+                            (NBV(KOFF + IED + 1) /= N2)) THEN
+                           CALL terminate(exit_code=ADCIRC_EXIT_FAILURE, message= &
+                                          'CREATE_EDGE_DATA: flux edge does not match '// &
+                                          'the flow boundary node list')
+                        END IF
                      END IF
 
                      IF ((IBTYPE_ORIG(K) == 3) .OR. (IBTYPE_ORIG(K) == 13) .OR. &
@@ -2322,6 +2301,13 @@ CONTAINS
 #endif
             !--
          end do
+         ! Internal barriers list front and back faces (2*NVELL entries)
+         SELECT CASE (IBTYPE_ORIG(K))
+         CASE (4, 24, 5, 25, 64)
+            KOFF = KOFF + 2*NVELL(K)
+         CASE DEFAULT
+            KOFF = KOFF + NVELL(K)
+         END SELECT
       end do
 
       !.....Check the order of the nodes assigned to an edge - important in
