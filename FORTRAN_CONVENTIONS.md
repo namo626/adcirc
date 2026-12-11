@@ -63,9 +63,20 @@ directory so `build/` stays RelWithDebInfo:
 
 ```bash
 cmake -S . -B build-dev -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-      -DADCIRC_DEVELOPER_MODE=ON -DBUILD_ADCIRC=ON -DBUILD_PADCIRC=ON -DBUILD_ADCPREP=ON
-cmake --build build-dev
+      -DADCIRC_DEVELOPER_MODE=ON -DBUILD_ADCIRC=ON -DBUILD_PADCIRC=ON -DBUILD_ADCPREP=ON \
+      -DCMAKE_Fortran_FLAGS=-Wno-error=unused-function
+cmake --build build-dev -- -k 0
 ```
+
+`-Wno-error=unused-function` is only there because upstream's
+`harmonic_analysis.F90` has a private, never-called `writeHA` that fails
+`-Werror` with gfortran 13 (upstream main fails too). It still prints as a
+warning, so check the log for warnings in our files. `-k 0` keeps going past
+the first failing file. Fix our files in dependency order (`dg_control`,
+`dg_precipitation`, `dg`, `messenger_elem`, `dg_integration`), because one
+failing module hides errors in everything that uses it. Unused variables that
+only the MPI build uses go under `#ifdef CMPI`, not deleted. `build-dev/` is
+listed in `.git/info/exclude`.
 
 To check one new file quickly without a full build (no dependencies on other
 modules):

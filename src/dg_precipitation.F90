@@ -60,8 +60,8 @@ contains
          stop 1
       end if
       ! ios < 0: not found (or namelist at EOF without a newline; then values were set)
-      found_rain_nml = (ios == 0) .or. (rainRate /= 25.4d0) .or. (.not. rainMomentum) &
-                       .or. (rainStop /= never)
+      found_rain_nml = (ios == 0) .or. (abs(rainRate - 25.4d0) > 0.d0) .or. (.not. rainMomentum) &
+                       .or. (abs(rainStop - never) > 0.d0)
       if (rainRate < 0.d0) then
          write (*, '(a)') 'ERROR: dgRainControl rainRate must be >= 0 (mm/hr)'
          stop 1

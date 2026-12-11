@@ -29,7 +29,6 @@ repos:
       -   id: fprettify
           name: fprettify fortran formatter
           files: '\.F90$'
-          exclude: 'dg.F90'
           language: python
           args: ["--strip-comments", "--c-relations", "--enable-replacement", "--case", "1", "1", "1", "1"]
 -   repo: https://github.com/AleksaC/hadolint-py
