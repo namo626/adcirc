@@ -144,6 +144,7 @@ contains
                         nolica, nolicat, nolifa, nt, &
                         version_number, &
                         CTIP, L_N, dynamicWaterLevelCorrectionDelta
+      use dg_control, only: rainflag
       use mod_logging, only: allMessage, screenMessage, &
                              openLogFile, screenUnit, &
                              nabout, nscreen, ECHO, t_log_level, t_log_scope, init_log_scope
@@ -158,6 +159,7 @@ contains
       use MESH, only: totalAreaCalc, np, SFEA
       use GWCE, only: initGWCE
       use MOMENTUM2D, only: init2DMomentumEq
+      use dg_precipitation, only: init_precipitation
       use MOD_HARMONIC_ANALYSIS, only: allocateFullDomainHAIOArrays, &
                                        initHarmonicParameters
       use GLOBAL_IO, only: allocateFullDomainIOArrays
@@ -307,6 +309,7 @@ contains
       !jgf53.dev: allocate memory for continuity and momentum eqns
       call initGWCE()
       call init2DMomentumEq()
+      call init_precipitation(model_type_=rainflag)
 
       !...Compute the reciprocal of the number of nodes in the entire domain
 

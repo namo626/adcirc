@@ -131,7 +131,7 @@ contains
             if (subgrid_level0) then
                call terminate(exit_code=ADCIRC_EXIT_FAILURE, &
                               message="Subgrid is not supported with DG continuity " &
-                              //"(IM ending in 4)")
+                              //"(IM ending in 4-6)")
             end if
             call dg_hydro_timestep(it, timeh)
             H1 = H2
