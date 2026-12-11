@@ -139,7 +139,7 @@ C     Allocate array for VEW1D (moved from global.F ALLOC_MAIN10)
       real(8), intent(in) :: TimeLoc
 
       IF (CME_New_NC) THEN
-        CALL Mom_Eqs_New_NC(IT)
+        CALL Mom_Eqs_New_NC()
       ELSEIF ((CME_New_C1).OR.(CME_New_C2)) THEN
         CALL Mom_Eqs_New_Conserv()
       ELSEIF(CPRECOR) THEN
@@ -175,7 +175,7 @@ C                                                                              *
 C                            r.l.  06/22/2005                                  *
 C*******************************************************************************
 
-      SUBROUTINE Mom_Eqs_New_NC(it)
+      SUBROUTINE Mom_Eqs_New_NC()
       use DG, only : ze, modal_to_nodal, ze_nodal, jumpX, jumpY,
      &               trace_node
       USE GLOBAL, ONLY : UU2, VV2, QX2, QY2, ALPHAL, CBaroclinic, C3D, IDEN,
@@ -229,7 +229,6 @@ C... SB
 
       IMPLICIT NONE
 
-      integer, INTENT(IN) :: it
       INTEGER IE, I, J, N, K, L                       !local loop counters
       INTEGER  NM1, NM2, NM3
       INTEGER NC1, NC2, NC3, NCEle, NCI
@@ -884,8 +883,8 @@ C      DispY=0.D0
          IF (I.EQ.trace_node) THEN
             TRTA=TotalArea(I)
             IF (TRTA.EQ.0.D0) TRTA=1.D0
-            WRITE(*,'(A,I8,I3,7ES12.4)') ' TRACE mom it,nc,TA,dU adv,',
-     &        IT, NCI, TotalArea(I), TRADVX/TRTA, TRADVY/TRTA
+            WRITE(*,'(A,I3,7ES12.4)') ' TRACE mom nc,TA,dU adv,',
+     &        NCI, TotalArea(I), TRADVX/TRTA, TRADVY/TRTA
             WRITE(*,'(A,6ES12.4)') ' TRACE   dU p,jump; u1,v1    ',
      &        TRPX/TRTA, TRPY/TRTA, 3.D0*DT*G*jumpX(I)/TRTA,
      &        3.D0*DT*G*jumpY(I)/TRTA, UU1(I), VV1(I)
