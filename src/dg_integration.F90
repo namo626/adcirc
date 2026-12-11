@@ -945,9 +945,36 @@ contains
       !! Numerical flux F_hat.n at Gauss point gp of the m-th listed edge (pass 1)
             integer, allocatable, save :: wlist(:)
       !! Interior edges (index L into NIEDN) with at least one wet neighbour
+            integer, allocatable, save :: eix(:, :)
+      !! Static edge data in edge order L: EL_IN, EL_EX, LED_IN, LED_EX, N1, N2
+            real(sz), allocatable, save :: edr(:, :)
+      !! Static edge data in edge order L: NX, NY, HB_IN(gp 1:3), SFAC_IN(gp 1:3),
+      !! SFAC_EX(gp 1:3, i.e. exterior points 3:1), XLEN, XLEN/AREAS(EL_IN),
+      !! XLEN/AREAS(EL_EX)
 
             if (.not. allocated(fhat)) allocate (fhat(3, NIEDS), wlist(NIEDS))
             ngp = NEGP(pa)
+            if (.not. allocated(eix)) then
+               allocate (eix(6, NIEDS), edr(14, NIEDS))
+               do L = 1, NIEDS
+                  GED = NIEDN(L)
+                  EL_IN = NEDEL(1, GED)
+                  EL_EX = NEDEL(2, GED)
+                  LED_IN = NEDSD(1, GED)
+                  LED_EX = NEDSD(2, GED)
+                  eix(:, L) = [EL_IN, EL_EX, LED_IN, LED_EX, NEDNO(1, GED), NEDNO(2, GED)]
+                  edr(1, L) = COSNX(GED)
+                  edr(2, L) = SINNX(GED)
+                  do I = 1, min(3, ngp)
+                     edr(2 + I, L) = BATHED(I, LED_IN, EL_IN, pa)
+                     edr(5 + I, L) = SFACED(I, LED_IN, EL_IN, pa)
+                     edr(8 + I, L) = SFACED(ngp - I + 1, LED_EX, EL_EX, pa)
+                  end do
+                  edr(12, L) = XLEN(GED)
+                  edr(13, L) = XLEN(GED)/AREAS(EL_IN)
+                  edr(14, L) = XLEN(GED)/AREAS(EL_EX)
+               end do
+            end if
 
 !.....Edges with at least one wet neighbour; edges with both sides dry are skipped
 
@@ -972,21 +999,20 @@ contains
                ! no simd directive here. Unrolled scalar: -33% vs the original.
                do M = 1, NW
                   L = wlist(M)
-                  GED = NIEDN(L)
-                  EL_IN = NEDEL(1, GED)
-                  EL_EX = NEDEL(2, GED)
-                  LED_IN = NEDSD(1, GED)
-                  LED_EX = NEDSD(2, GED)
-                  NX = COSNX(GED)
-                  NY = SINNX(GED)
+                  EL_IN = eix(1, L)
+                  EL_EX = eix(2, L)
+                  LED_IN = eix(3, L)
+                  LED_EX = eix(4, L)
+                  NX = edr(1, L)
+                  NY = edr(2, L)
                   z1i = ZE(1, EL_IN, IRK); z2i = ZE(2, EL_IN, IRK); z3i = ZE(3, EL_IN, IRK)
                   z1e = ZE(1, EL_EX, IRK); z2e = ZE(2, EL_EX, IRK); z3e = ZE(3, EL_EX, IRK)
                   u1 = U_modal(1, EL_IN); u2 = U_modal(2, EL_IN); u3 = U_modal(3, EL_IN)
                   v1 = V_modal(1, EL_IN); v2 = V_modal(2, EL_IN); v3 = V_modal(3, EL_IN)
                   ! Gauss point 1 (exterior point 3)
-                  HB_IN = BATHED(1, LED_IN, EL_IN, pa)
-                  SFAC_IN = SFACED(1, LED_IN, EL_IN, pa)
-                  SFAC_EX = SFACED(3, LED_EX, EL_EX, pa)
+                  HB_IN = edr(3, L)
+                  SFAC_IN = edr(6, L)
+                  SFAC_EX = edr(9, L)
                   U_EDGE = 0d0 + u1*PHI_EDGE(1, 1, LED_IN, pa)
                   U_EDGE = U_EDGE + u2*PHI_EDGE(2, 1, LED_IN, pa)
                   U_EDGE = U_EDGE + u3*PHI_EDGE(3, 1, LED_IN, pa)
@@ -1020,9 +1046,9 @@ contains
                                abs(UN + C_EX), abs(UN), abs(UN - C_EX))
                   fhat(1, M) = F1_AVG - 0.5d0*EIGMAX*(JUMP)
                   ! Gauss point 2 (exterior point 2)
-                  HB_IN = BATHED(2, LED_IN, EL_IN, pa)
-                  SFAC_IN = SFACED(2, LED_IN, EL_IN, pa)
-                  SFAC_EX = SFACED(2, LED_EX, EL_EX, pa)
+                  HB_IN = edr(4, L)
+                  SFAC_IN = edr(7, L)
+                  SFAC_EX = edr(10, L)
                   U_EDGE = 0d0 + u1*PHI_EDGE(1, 2, LED_IN, pa)
                   U_EDGE = U_EDGE + u2*PHI_EDGE(2, 2, LED_IN, pa)
                   U_EDGE = U_EDGE + u3*PHI_EDGE(3, 2, LED_IN, pa)
@@ -1056,9 +1082,9 @@ contains
                                abs(UN + C_EX), abs(UN), abs(UN - C_EX))
                   fhat(2, M) = F1_AVG - 0.5d0*EIGMAX*(JUMP)
                   ! Gauss point 3 (exterior point 1)
-                  HB_IN = BATHED(3, LED_IN, EL_IN, pa)
-                  SFAC_IN = SFACED(3, LED_IN, EL_IN, pa)
-                  SFAC_EX = SFACED(1, LED_EX, EL_EX, pa)
+                  HB_IN = edr(5, L)
+                  SFAC_IN = edr(8, L)
+                  SFAC_EX = edr(11, L)
                   U_EDGE = 0d0 + u1*PHI_EDGE(1, 3, LED_IN, pa)
                   U_EDGE = U_EDGE + u2*PHI_EDGE(2, 3, LED_IN, pa)
                   U_EDGE = U_EDGE + u3*PHI_EDGE(3, 3, LED_IN, pa)
@@ -1130,21 +1156,21 @@ contains
 
                L = wlist(M)
                GED = NIEDN(L)
-               LED_IN = NEDSD(1, GED)
-               LED_EX = NEDSD(2, GED)
-               EL_IN = NEDEL(1, GED)
-               EL_EX = NEDEL(2, GED)
+               EL_IN = eix(1, L)
+               EL_EX = eix(2, L)
+               LED_IN = eix(3, L)
+               LED_EX = eix(4, L)
 
 !.....Total mass in the elements (for the mass-violation check)
 
                MASS_EL_IN = (ZE(1, EL_IN, IRK) + HB(1, EL_IN, 1))*AREAS(EL_IN)*0.5d0
                MASS_EL_EX = (ZE(1, EL_EX, IRK) + HB(1, EL_EX, 1))*AREAS(EL_EX)*0.5d0
 
-               N1 = NEDNO(1, GED)
-               N2 = NEDNO(2, GED)
+               N1 = eix(5, L)
+               N2 = eix(6, L)
 
-               EDFAC_IN = XLEN(GED)/AREAS(EL_IN)
-               EDFAC_EX = XLEN(GED)/AREAS(EL_EX)
+               EDFAC_IN = edr(13, L)
+               EDFAC_EX = edr(14, L)
 
                do I = 1, 3
 
@@ -1156,8 +1182,8 @@ contains
 !.....1.01D0 is a safty factor.
 
                   ! With stage_check, stage_mean_depth_check replaces this heuristic
-                  if (.not. stage_check .and. ((1.01d0*F_HAT*XLEN(GED)*DTDP >= MASS_EL_IN) &
-                      .or. (1.01d0*F_HAT*XLEN(GED)*DTDP*(-1.d0) >= &
+                  if (.not. stage_check .and. ((1.01d0*F_HAT*edr(12, L)*DTDP >= MASS_EL_IN) &
+                      .or. (1.01d0*F_HAT*edr(12, L)*DTDP*(-1.d0) >= &
                             MASS_EL_EX))) then
 #if 1
                     ! Gauss-point states for the message (pass 1 does not keep them)
@@ -1247,7 +1273,7 @@ contains
                            cycle
                         end if
                      end if
-                  if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*XLEN(GED)*WEGP(I, pa)*F_HAT
+                  if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*edr(12, L)*WEGP(I, pa)*F_HAT
                   do K = 1, 3
 
                      W_IN = EDFAC_IN*EDGEQ(K, GP_IN, LED_IN, pa)

@@ -177,3 +177,40 @@ Seconds, median of 3 (`post_results.tsv`, default build, 2026-12-11):
 
 The other parts are single loops over elements or nodes, about 3% of the
 DG step each; they were left alone.
+
+## Interior edges: other strategies for the gathers
+
+Temporary timers inside `INTERNAL_EDGE_HYDRO` (not committed) split it as
+list build 2–5%, pass 1 (fluxes) ~63%, pass 2 (wet/dry rules, scatter) ~34%.
+Pass 1 is ~150–200 cycles per edge. GCC already pairs the six square roots
+per edge into `sqrtpd` and SLP-vectorizes part of the flux arithmetic.
+
+Median of 3, seconds (default build; `e*` binaries, not kept):
+
+| experiment | bitwise | bowl_dx50 edges | shinnecock edges | kept |
+|---|---|---|---|---|
+| static edge data in edge order (`eix`, `edr`: elements, local edges, nodes, normal, BATHED, SFACED, XLEN, XLEN/AREAS) | yes | 3.34 → 3.18 (−5%) | 2.30 → 2.18 (−5%) | yes |
+| + per-gp static flux factors (NY²+(NX·SFAC)², NLEQ+LEQ·HB) | yes | pass 1 −3%, pass 2 +32%: net +11% | pass 1 −4%, pass 2 +7%: net 0 | no |
+| fuse pass 1 and pass 2 | yes | −1% | −2% | no |
+
+The test meshes fit in cache (shinnecock's DG arrays ~1.3 MB, bowl_dx50's
+~11 MB, L3 30 MB), so gathers mostly hit L2/L3 and the loop is bound by
+instructions, not memory. Element order is what matters beyond that.
+`reorder_mesh.py SRC DST random|morton|hilbert` renumbers a case's elements
+(not bitwise: summation order changes):
+
+| bowl_dx50 order | edges | pass 1 | pass 2 | slope limiter | DG step |
+|---|---|---|---|---|---|
+| original (structured rows) | 3.31 | 1.92 | 1.21 | 1.98 | 12.7 |
+| Hilbert curve of centroids | 3.61 | 1.94 | 1.51 | 2.64 | 13.6 |
+| random | 7.60 | 3.67 | 3.52 | 3.59 | 23.6 |
+
+Shinnecock (5780 elements): random order costs 1.36× on edges, 1.18× on the
+DG step. `locality.py fort.14...` measures the numbering: median element
+index distance across interior edges is 2 (bowl_dx50), 1 (shinnecock) and
+105 for a 5466-element subdomain of the 30 m production mesh (PE0777), with a
+median node-index spread per element of 4721 (71 for shinnecock). At that
+subdomain size data still fits in L2/L3, so reordering would gain perhaps
+10–20% of edge time; for larger subdomains (fewer ranks) it is worth up to 2×.
+Reordering elements (and nodes) per subdomain in adcprep, or the global
+mesh before decomposition, is the remaining lever; it changes round-off.
