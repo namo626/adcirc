@@ -70,6 +70,17 @@ module dg_integration
    ! any scheme, and looser than the per-edge check also for forward Euler.
    logical :: stage_check = .false.
 
+   ! Per-routine wall-clock timers, ADCIRC_DG_TIMERS=1. The totals are printed
+   ! (rank 0) at the last time step NT. Section tm_dg is the whole DG step.
+   logical :: timers_on = .false.
+   integer, parameter :: tm_pos = 1, tm_bnd = 2, tm_int = 3, tm_rhs = 4, tm_rk = 5, &
+                         tm_lim = 6, tm_post = 7, tm_proj = 8, tm_dg = 9, tm_n = 9
+   character(len=12), parameter :: tm_name(tm_n) = [character(len=12) :: &
+      'pos_depth', 'bnd_edges', 'int_edges', 'rhs_area', 'rk_update', &
+      'slopelim', 'post_step', 'proj_mom', 'DG total']
+   real(8) :: tm_acc(tm_n) = 0.d0
+   integer(8) :: tm_t0(tm_n) = 0
+
    public :: DG_HYDRO_TIMESTEP
 contains
 
@@ -183,6 +194,8 @@ contains
             ob_noadv = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_STAGECHECK', v, status=st)
             stage_check = (st == 0 .and. trim(v) == '1')
+            call get_environment_variable('ADCIRC_DG_TIMERS', v, status=st)
+            timers_on = (st == 0 .and. trim(v) == '1')
             call get_environment_variable('ADCIRC_DG_OCEANCHECK', v, status=st)
             ocean_check_on = (st == 0 .and. trim(v) == '1')
 #ifdef CMPI
@@ -203,6 +216,7 @@ contains
       end if
       if (trace_target > 0 .and. dg_time >= trace_start) trace_node = trace_target
 
+      call tm_start(tm_dg)
       TIME_A = real(IT, 8)*DTDP + STATIM*86400.d0
       ! Rain for this step (rainStop); elem_rain/node_rain use it in the DG
       ! step, the mass check and momentum
@@ -228,7 +242,9 @@ contains
       !call UPDATER(UU1, VV1, DUMY2, 2)
       !call UPDATER_elem_mod(ze, ze, ze, 1, 1)
 #endif
+      call tm_start(tm_proj)
       call projectMomentum()
+      call tm_stop(tm_proj)
 
       if (mb_on) call mass_check_begin()
 
@@ -236,8 +252,10 @@ contains
 
       do IRK = 1, NRK
 
+         call tm_start(tm_pos)
          call positive_depth(it, irk)
          call nan_check(it, irk, irk, 'positive_depth')
+         call tm_stop(tm_pos)
 #ifndef NDEBUG
       call check_bathy(IT, irk)
       call check_element_depth(IT, irk)
@@ -310,15 +328,22 @@ contains
             end do
          end if
 
+         call tm_start(tm_bnd)
          if (NFEDS > 0) call FLOW_EDGE_HYDRO(irk, timedg)
 
          if (NEEDS > 0) call OCEAN_EDGE_HYDRO(IRK, timedg, rampdg)
+         call tm_stop(tm_bnd)
 
+         call tm_start(tm_int)
          call INTERNAL_EDGE_HYDRO(IRK)
+         call tm_stop(tm_int)
 
+         call tm_start(tm_rhs)
          call RHS_DG_HYDRO(IRK)
+         call tm_stop(tm_rhs)
 
 !.......SSP Runge-Kutta Time Scheme
+         call tm_start(tm_rk)
 
          do I = 1, IRK
             ARK = ATVD(IRK, I)
@@ -335,16 +360,20 @@ contains
 #endif
          call nan_check(it, irk, irk + 1, 'flux update')
          if (stage_check) call stage_mean_depth_check(it, irk)
+         call tm_stop(tm_rk)
 
+         call tm_start(tm_lim)
          call slopelimiter(IRK)
          call nan_check(it, irk, irk + 1, 'slope limiter')
 
 #ifdef CMPI
          call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
 #endif
+         call tm_stop(tm_lim)
       end do ! IRK = NRK
 
 !.....RK stage calculations done. Set the new state as the last RK stage
+      call tm_start(tm_post)
       ! Also store the previous timestep in ze0
       do J = 1, MNE
          do K = 1, DOFH
@@ -378,6 +407,7 @@ contains
       if (ocean_p_mode == 2 .or. ocean_check_on) call ocean_pressure_jump(IT, real(IT, 8)*DTDP)
 
       call momentum_area(IT, real(IT, 8)*DTDP)
+      call tm_stop(tm_post)
       if (trace_node > 0) then
          do j = 1, MNE
             do k = 1, 3
@@ -388,6 +418,8 @@ contains
             end do
          end do
       end if
+      call tm_stop(tm_dg)
+      call tm_report(it)
 
    end subroutine DG_HYDRO_TIMESTEP
 
@@ -417,6 +449,34 @@ contains
 #endif
       end do
    end subroutine nan_check
+
+   subroutine tm_start(k)
+      !! Start timer section k (ADCIRC_DG_TIMERS=1)
+      integer, intent(in) :: k
+      if (timers_on) call system_clock(tm_t0(k))
+   end subroutine tm_start
+
+   subroutine tm_stop(k)
+      !! Add the time since tm_start(k) to section k
+      integer, intent(in) :: k
+      integer(8) :: t1, rate
+      if (.not. timers_on) return
+      call system_clock(t1, rate)
+      tm_acc(k) = tm_acc(k) + real(t1 - tm_t0(k), 8)/real(rate, 8)
+   end subroutine tm_stop
+
+   subroutine tm_report(it)
+      !! Print the timer totals at the last time step (rank 0)
+      use global, only: NT
+      integer, intent(in) :: it
+      integer :: k
+      if (.not. timers_on .or. it /= NT .or. myproc /= 0) return
+      write (*, '(a,i9,a)') ' DG timers (s) over', it, ' steps:'
+      do k = 1, tm_n
+         write (*, '(3x,a12,f12.3,f8.1,a)') tm_name(k), tm_acc(k), 100.d0*tm_acc(k)/max(tm_acc(tm_dg), 1.d-30), '%'
+      end do
+      flush (6)
+   end subroutine tm_report
 
    subroutine stage_mean_depth_check(it, irk)
       !! ADCIRC_DG_STAGECHECK=1: abort if the Shu-Osher update of stage irk left
@@ -813,99 +873,207 @@ contains
          end subroutine jump_EDGE_HYDRO
 
          subroutine INTERNAL_EDGE_HYDRO(IRK)
+!! Interior edge integrals <F_hat.n, v> for the DG continuity equation, in two
+!! passes over the edges with at least one wet neighbour (wlist, ascending).
+!! Pass 1 computes the numerical flux at every Gauss point into fhat(gp, m),
+!! writing only slot m (independent iterations; see the p = 1 note). Pass 2 is
+!! the original scalar loop in the original edge order: mass-violation check,
+!! dry-donor rule, mass-balance flux and the scatter into RHS_ZE of both
+!! elements. The summation order of RHS_ZE is unchanged, so results match the
+!! original one-pass loop bitwise.
 
 !.....Use appropriate modules
 
             use mesh, only: AREAS, dp, NM
-            use DG, only : ze, wdflg
+            use DG, only : ze, wdflg, fluxtype
             use global, only : IMAP_EL_LG, NODES_LG
             implicit none
 
             integer, intent(in) :: IRK
       !! Current RK stage
 
-            real(sz) :: ze_ex, hb_ex, sfac_ex, ze_in, U_T
+            real(sz) :: ze_ex, hb_ex, sfac_ex, ze_in
             real(sz) :: sfac_in, hb_in, nx, ny
-            integer :: el_in, el_ex, el
+            integer :: el_in, el_ex
             integer :: n1, n2
             real(sz) :: U_EDGE, V_EDGE, f_hat
-            integer :: L, LED_IN, LED_EX, GED, GP_IN, GP_EX, k, i
-            !REAL(SZ), PARAMETER :: ZERO = 1.D-12
-            real(SZ) :: TX, TY, W_IN, W_EX
+            integer :: L, LED_IN, LED_EX, GED, GP_IN, GP_EX, k, i, ngp
+            real(SZ) :: W_IN, W_EX
             real(SZ) :: EDFAC_IN, EDFAC_EX
-            real(SZ) :: XLEN_EL_IN, XLEN_EL_EX
             real(SZ) :: MASS_EL_IN, MASS_EL_EX
+            real(sz) :: z1i, z2i, z3i, z1e, z2e, z3e, u1, u2, u3, v1, v2, v3
+            real(sz) :: JUMP, HT_IN, HT_EX, QX_IN, QY_IN, QX_EX, QY_EX, F1_NL
+            real(sz) :: FX1_IN, FY1_IN, FX1_EX, FY1_EX, F1_AVG, UN, C_IN, C_EX, EIGMAX
+            integer :: M, NW
+            real(sz), allocatable, save :: fhat(:, :)
+      !! Numerical flux F_hat.n at Gauss point gp of the m-th listed edge (pass 1)
+            integer, allocatable, save :: wlist(:)
+      !! Interior edges (index L into NIEDN) with at least one wet neighbour
 
+            if (.not. allocated(fhat)) allocate (fhat(3, NIEDS), wlist(NIEDS))
+            ngp = NEGP(pa)
+
+!.....Edges with at least one wet neighbour; edges with both sides dry are skipped
+
+            NW = 0
             do L = 1, NIEDS
-
-!.......Retrieve the global and local edge number
-
                GED = NIEDN(L)
-               LED_IN = NEDSD(1, GED)
-               LED_EX = NEDSD(2, GED)
+               if ((WDFLG(NEDEL(1, GED)) == 1) .or. (WDFLG(NEDEL(2, GED)) == 1)) then
+                  NW = NW + 1
+                  wlist(NW) = L
+               end if
+            end do
 
-!.......Retrieve the elements which share the edge
+!.....Pass 1: numerical fluxes. Velocity is taken from EL_IN on both sides
+!.....and the exterior bathymetry equals the interior one (HB_EX = HB_IN).
 
-               EL_IN = NEDEL(1, GED)
-               EL_EX = NEDEL(2, GED)
-
-               EL = EL_EX
-
-
-!.......If both elements on either side of edge are dry then skip
-
-               wet: if ((WDFLG(EL_IN) == 1) .or. (WDFLG(EL_EX) == 1)) then
-
-!.....Compute the sum of the lengths of three edges
-
-                  XLEN_EL_IN = XLEN(NELED(1, EL_IN))
-                  XLEN_EL_IN = XLEN_EL_IN + XLEN(NELED(2, EL_IN))
-                  XLEN_EL_IN = XLEN_EL_IN + XLEN(NELED(3, EL_IN))
-
-                  XLEN_EL_EX = XLEN(NELED(1, EL_EX))
-                  XLEN_EL_EX = XLEN_EL_EX + XLEN(NELED(2, EL_EX))
-                  XLEN_EL_EX = XLEN_EL_EX + XLEN(NELED(3, EL_EX))
-
-!.....Compute the total mass in the elements
-
-                  MASS_EL_IN = (ZE(1, EL_IN, IRK) + HB(1, EL_IN, 1))*AREAS(EL_IN)*0.5d0
-                  MASS_EL_EX = (ZE(1, EL_EX, IRK) + HB(1, EL_EX, 1))*AREAS(EL_EX)*0.5d0
-
-!.....Retrieve the components of the normal vector to the edge
-
+            if (fluxtype == 2 .and. DOFH == 3 .and. ngp == 3) then
+               ! p = 1 with the LLF flux: Gauss-point and mode loops unrolled and
+               ! llf_flux inlined (same operations in the same order). This is
+               ! straight-line code that GCC 13 can vectorize over edges with
+               ! !$omp simd and -fopenmp-simd, but on Haswell AVX2 that was ~8%
+               ! slower than the scalar loop (the element gathers dominate), so
+               ! no simd directive here. Unrolled scalar: -33% vs the original.
+               do M = 1, NW
+                  L = wlist(M)
+                  GED = NIEDN(L)
+                  EL_IN = NEDEL(1, GED)
+                  EL_EX = NEDEL(2, GED)
+                  LED_IN = NEDSD(1, GED)
+                  LED_EX = NEDSD(2, GED)
                   NX = COSNX(GED)
                   NY = SINNX(GED)
-
-                  N1 = NEDNO(1, GED)
-                  N2 = NEDNO(2, GED)
-
-
-!.....Set the components for the tangential vector to the edge
-
-                  TX = -NY
-                  TY = NX
-
-                  EDFAC_IN = XLEN(GED)/AREAS(EL_IN)
-                  EDFAC_EX = XLEN(GED)/AREAS(EL_EX)
-
-!.....Compute ZE, QX, QY, and HB at each edge Gauss quadrature point
-! namo - for now, use constant velocities across edge, obtained
-                  ! by averaging the values at the 2 nodes of the edge
-
+                  z1i = ZE(1, EL_IN, IRK); z2i = ZE(2, EL_IN, IRK); z3i = ZE(3, EL_IN, IRK)
+                  z1e = ZE(1, EL_EX, IRK); z2e = ZE(2, EL_EX, IRK); z3e = ZE(3, EL_EX, IRK)
+                  u1 = U_modal(1, EL_IN); u2 = U_modal(2, EL_IN); u3 = U_modal(3, EL_IN)
+                  v1 = V_modal(1, EL_IN); v2 = V_modal(2, EL_IN); v3 = V_modal(3, EL_IN)
+                  ! Gauss point 1 (exterior point 3)
+                  HB_IN = BATHED(1, LED_IN, EL_IN, pa)
+                  SFAC_IN = SFACED(1, LED_IN, EL_IN, pa)
+                  SFAC_EX = SFACED(3, LED_EX, EL_EX, pa)
+                  U_EDGE = 0d0 + u1*PHI_EDGE(1, 1, LED_IN, pa)
+                  U_EDGE = U_EDGE + u2*PHI_EDGE(2, 1, LED_IN, pa)
+                  U_EDGE = U_EDGE + u3*PHI_EDGE(3, 1, LED_IN, pa)
+                  V_EDGE = 0d0 + v1*PHI_EDGE(1, 1, LED_IN, pa)
+                  V_EDGE = V_EDGE + v2*PHI_EDGE(2, 1, LED_IN, pa)
+                  V_EDGE = V_EDGE + v3*PHI_EDGE(3, 1, LED_IN, pa)
+                  ZE_IN = 0d0 + z1i*PHI_EDGE(1, 1, LED_IN, pa)
+                  ZE_IN = ZE_IN + z2i*PHI_EDGE(2, 1, LED_IN, pa)
+                  ZE_IN = ZE_IN + z3i*PHI_EDGE(3, 1, LED_IN, pa)
+                  ZE_EX = 0d0 + z1e*PHI_EDGE(1, 3, LED_EX, pa)
+                  ZE_EX = ZE_EX + z2e*PHI_EDGE(2, 3, LED_EX, pa)
+                  ZE_EX = ZE_EX + z3e*PHI_EDGE(3, 3, LED_EX, pa)
+                  ! llf_flux(ZE_IN, ZE_EX, HB_IN, HB_IN, U_EDGE, V_EDGE, U_EDGE, V_EDGE, NX, NY, SFAC_IN, SFAC_EX)
+                  JUMP = ZE_EX - ZE_IN
+                  HT_IN = ZE_IN*NLEQ + HB_IN
+                  HT_EX = ZE_EX*NLEQ + HB_IN
+                  QX_IN = HT_IN*U_EDGE*NLEQ + U_EDGE*LEQ
+                  QY_IN = HT_IN*V_EDGE*NLEQ + V_EDGE*LEQ
+                  QX_EX = HT_EX*U_EDGE*NLEQ + U_EDGE*LEQ
+                  QY_EX = HT_EX*V_EDGE*NLEQ + V_EDGE*LEQ
+                  F1_NL = NLEQ + LEQ*HB_IN
+                  FX1_IN = QX_IN*F1_NL*SFAC_IN
+                  FY1_IN = QY_IN*F1_NL
+                  FX1_EX = QX_EX*F1_NL*SFAC_EX
+                  FY1_EX = QY_EX*F1_NL
+                  F1_AVG = 0.5d0*((FX1_IN + FX1_EX)*NX + (FY1_IN + FY1_EX)*NY)
+                  UN = (U_EDGE*NX + V_EDGE*NY)*NLEQ
+                  C_IN = sqrt(G*HT_IN*(NY**2 + (NX*SFAC_IN)**2))
+                  C_EX = sqrt(G*HT_EX*(NY**2 + (NX*SFAC_EX)**2))
+                  EIGMAX = max(abs(UN + C_IN), abs(UN), abs(UN - C_IN), &
+                               abs(UN + C_EX), abs(UN), abs(UN - C_EX))
+                  fhat(1, M) = F1_AVG - 0.5d0*EIGMAX*(JUMP)
+                  ! Gauss point 2 (exterior point 2)
+                  HB_IN = BATHED(2, LED_IN, EL_IN, pa)
+                  SFAC_IN = SFACED(2, LED_IN, EL_IN, pa)
+                  SFAC_EX = SFACED(2, LED_EX, EL_EX, pa)
+                  U_EDGE = 0d0 + u1*PHI_EDGE(1, 2, LED_IN, pa)
+                  U_EDGE = U_EDGE + u2*PHI_EDGE(2, 2, LED_IN, pa)
+                  U_EDGE = U_EDGE + u3*PHI_EDGE(3, 2, LED_IN, pa)
+                  V_EDGE = 0d0 + v1*PHI_EDGE(1, 2, LED_IN, pa)
+                  V_EDGE = V_EDGE + v2*PHI_EDGE(2, 2, LED_IN, pa)
+                  V_EDGE = V_EDGE + v3*PHI_EDGE(3, 2, LED_IN, pa)
+                  ZE_IN = 0d0 + z1i*PHI_EDGE(1, 2, LED_IN, pa)
+                  ZE_IN = ZE_IN + z2i*PHI_EDGE(2, 2, LED_IN, pa)
+                  ZE_IN = ZE_IN + z3i*PHI_EDGE(3, 2, LED_IN, pa)
+                  ZE_EX = 0d0 + z1e*PHI_EDGE(1, 2, LED_EX, pa)
+                  ZE_EX = ZE_EX + z2e*PHI_EDGE(2, 2, LED_EX, pa)
+                  ZE_EX = ZE_EX + z3e*PHI_EDGE(3, 2, LED_EX, pa)
+                  ! llf_flux(ZE_IN, ZE_EX, HB_IN, HB_IN, U_EDGE, V_EDGE, U_EDGE, V_EDGE, NX, NY, SFAC_IN, SFAC_EX)
+                  JUMP = ZE_EX - ZE_IN
+                  HT_IN = ZE_IN*NLEQ + HB_IN
+                  HT_EX = ZE_EX*NLEQ + HB_IN
+                  QX_IN = HT_IN*U_EDGE*NLEQ + U_EDGE*LEQ
+                  QY_IN = HT_IN*V_EDGE*NLEQ + V_EDGE*LEQ
+                  QX_EX = HT_EX*U_EDGE*NLEQ + U_EDGE*LEQ
+                  QY_EX = HT_EX*V_EDGE*NLEQ + V_EDGE*LEQ
+                  F1_NL = NLEQ + LEQ*HB_IN
+                  FX1_IN = QX_IN*F1_NL*SFAC_IN
+                  FY1_IN = QY_IN*F1_NL
+                  FX1_EX = QX_EX*F1_NL*SFAC_EX
+                  FY1_EX = QY_EX*F1_NL
+                  F1_AVG = 0.5d0*((FX1_IN + FX1_EX)*NX + (FY1_IN + FY1_EX)*NY)
+                  UN = (U_EDGE*NX + V_EDGE*NY)*NLEQ
+                  C_IN = sqrt(G*HT_IN*(NY**2 + (NX*SFAC_IN)**2))
+                  C_EX = sqrt(G*HT_EX*(NY**2 + (NX*SFAC_EX)**2))
+                  EIGMAX = max(abs(UN + C_IN), abs(UN), abs(UN - C_IN), &
+                               abs(UN + C_EX), abs(UN), abs(UN - C_EX))
+                  fhat(2, M) = F1_AVG - 0.5d0*EIGMAX*(JUMP)
+                  ! Gauss point 3 (exterior point 1)
+                  HB_IN = BATHED(3, LED_IN, EL_IN, pa)
+                  SFAC_IN = SFACED(3, LED_IN, EL_IN, pa)
+                  SFAC_EX = SFACED(1, LED_EX, EL_EX, pa)
+                  U_EDGE = 0d0 + u1*PHI_EDGE(1, 3, LED_IN, pa)
+                  U_EDGE = U_EDGE + u2*PHI_EDGE(2, 3, LED_IN, pa)
+                  U_EDGE = U_EDGE + u3*PHI_EDGE(3, 3, LED_IN, pa)
+                  V_EDGE = 0d0 + v1*PHI_EDGE(1, 3, LED_IN, pa)
+                  V_EDGE = V_EDGE + v2*PHI_EDGE(2, 3, LED_IN, pa)
+                  V_EDGE = V_EDGE + v3*PHI_EDGE(3, 3, LED_IN, pa)
+                  ZE_IN = 0d0 + z1i*PHI_EDGE(1, 3, LED_IN, pa)
+                  ZE_IN = ZE_IN + z2i*PHI_EDGE(2, 3, LED_IN, pa)
+                  ZE_IN = ZE_IN + z3i*PHI_EDGE(3, 3, LED_IN, pa)
+                  ZE_EX = 0d0 + z1e*PHI_EDGE(1, 1, LED_EX, pa)
+                  ZE_EX = ZE_EX + z2e*PHI_EDGE(2, 1, LED_EX, pa)
+                  ZE_EX = ZE_EX + z3e*PHI_EDGE(3, 1, LED_EX, pa)
+                  ! llf_flux(ZE_IN, ZE_EX, HB_IN, HB_IN, U_EDGE, V_EDGE, U_EDGE, V_EDGE, NX, NY, SFAC_IN, SFAC_EX)
+                  JUMP = ZE_EX - ZE_IN
+                  HT_IN = ZE_IN*NLEQ + HB_IN
+                  HT_EX = ZE_EX*NLEQ + HB_IN
+                  QX_IN = HT_IN*U_EDGE*NLEQ + U_EDGE*LEQ
+                  QY_IN = HT_IN*V_EDGE*NLEQ + V_EDGE*LEQ
+                  QX_EX = HT_EX*U_EDGE*NLEQ + U_EDGE*LEQ
+                  QY_EX = HT_EX*V_EDGE*NLEQ + V_EDGE*LEQ
+                  F1_NL = NLEQ + LEQ*HB_IN
+                  FX1_IN = QX_IN*F1_NL*SFAC_IN
+                  FY1_IN = QY_IN*F1_NL
+                  FX1_EX = QX_EX*F1_NL*SFAC_EX
+                  FY1_EX = QY_EX*F1_NL
+                  F1_AVG = 0.5d0*((FX1_IN + FX1_EX)*NX + (FY1_IN + FY1_EX)*NY)
+                  UN = (U_EDGE*NX + V_EDGE*NY)*NLEQ
+                  C_IN = sqrt(G*HT_IN*(NY**2 + (NX*SFAC_IN)**2))
+                  C_EX = sqrt(G*HT_EX*(NY**2 + (NX*SFAC_EX)**2))
+                  EIGMAX = max(abs(UN + C_IN), abs(UN), abs(UN - C_IN), &
+                               abs(UN + C_EX), abs(UN), abs(UN - C_EX))
+                  fhat(3, M) = F1_AVG - 0.5d0*EIGMAX*(JUMP)
+               end do
+            else
+               do M = 1, NW
+                  L = wlist(M)
+                  GED = NIEDN(L)
+                  EL_IN = NEDEL(1, GED)
+                  EL_EX = NEDEL(2, GED)
+                  LED_IN = NEDSD(1, GED)
+                  LED_EX = NEDSD(2, GED)
+                  NX = COSNX(GED)
+                  NY = SINNX(GED)
                   do I = 1, 3
-
                      GP_IN = I
-                     GP_EX = NEGP(pa) - I + 1
-
+                     GP_EX = ngp - I + 1
                      HB_IN = BATHED(GP_IN, LED_IN, EL_IN, pa)
                      SFAC_IN = SFACED(GP_IN, LED_IN, EL_IN, pa)
-
-                     HB_EX = HB_IN
                      SFAC_EX = SFACED(GP_EX, LED_EX, EL_EX, pa)
-
                      ZE_IN = 0d0
                      ZE_EX = 0d0
-
                      U_EDGE = 0d0
                      V_EDGE = 0d0
                      do K = 1, 3
@@ -914,106 +1082,145 @@ contains
                         ZE_IN = ZE_IN + ZE(K, EL_IN, IRK)*PHI_EDGE(K, GP_IN, LED_IN, pa)
                         ZE_EX = ZE_EX + ZE(K, EL_EX, IRK)*PHI_EDGE(K, GP_EX, LED_EX, pa)
                      end do
+                     fhat(I, M) = numerical_flux(ZE_IN, ZE_EX, HB_IN, HB_IN, U_EDGE, V_EDGE, &
+                                                 U_EDGE, V_EDGE, NX, NY, SFAC_IN, SFAC_EX)
+                  end do
+               end do
+            end if
 
-!DIR$ FORCEINLINE
-                     f_hat = numerical_flux(ZE_IN, ZE_EX, HB_IN, HB_EX, U_EDGE, V_EDGE, &
-                                      U_EDGE, V_EDGE, NX, NY, SFAC_IN, SFAC_EX)
+!.....Pass 2: wet/dry rules and scatter, in the original order
 
+            do M = 1, NW
+
+               L = wlist(M)
+               GED = NIEDN(L)
+               LED_IN = NEDSD(1, GED)
+               LED_EX = NEDSD(2, GED)
+               EL_IN = NEDEL(1, GED)
+               EL_EX = NEDEL(2, GED)
+
+!.....Total mass in the elements (for the mass-violation check)
+
+               MASS_EL_IN = (ZE(1, EL_IN, IRK) + HB(1, EL_IN, 1))*AREAS(EL_IN)*0.5d0
+               MASS_EL_EX = (ZE(1, EL_EX, IRK) + HB(1, EL_EX, 1))*AREAS(EL_EX)*0.5d0
+
+               N1 = NEDNO(1, GED)
+               N2 = NEDNO(2, GED)
+
+               EDFAC_IN = XLEN(GED)/AREAS(EL_IN)
+               EDFAC_EX = XLEN(GED)/AREAS(EL_EX)
+
+               do I = 1, 3
+
+                  GP_IN = I
+                  GP_EX = ngp - I + 1
+                  F_HAT = fhat(I, M)
 
 !.....Check if the flux is large enough to dry up the elements
 !.....1.01D0 is a safty factor.
 
-                     ! With stage_check, stage_mean_depth_check replaces this heuristic
-                     if (.not. stage_check .and. ((1.01d0*F_HAT*XLEN(GED)*DTDP >= MASS_EL_IN) &
-                         .or. (1.01d0*F_HAT*XLEN(GED)*DTDP*(-1.d0) >= &
-                               MASS_EL_EX))) then
+                  ! With stage_check, stage_mean_depth_check replaces this heuristic
+                  if (.not. stage_check .and. ((1.01d0*F_HAT*XLEN(GED)*DTDP >= MASS_EL_IN) &
+                      .or. (1.01d0*F_HAT*XLEN(GED)*DTDP*(-1.d0) >= &
+                            MASS_EL_EX))) then
 #if 1
-                       print '(a,i6,a,es14.6,a,i9)', 'ERROR: Mass violation on proc ', MYPROC, &
-                          '  t=', dg_time, '  local edge ', ged
+                    ! Gauss-point states for the message (pass 1 does not keep them)
+                    HB_IN = BATHED(GP_IN, LED_IN, EL_IN, pa)
+                    ZE_IN = 0d0
+                    ZE_EX = 0d0
+                    U_EDGE = 0d0
+                    V_EDGE = 0d0
+                    do K = 1, 3
+                       U_EDGE = U_EDGE + U_modal(K, EL_IN)*PHI_EDGE(K, GP_IN, LED_IN, pa)
+                       V_EDGE = V_EDGE + V_modal(K, EL_IN)*PHI_EDGE(K, GP_IN, LED_IN, pa)
+                       ZE_IN = ZE_IN + ZE(K, EL_IN, IRK)*PHI_EDGE(K, GP_IN, LED_IN, pa)
+                       ZE_EX = ZE_EX + ZE(K, EL_EX, IRK)*PHI_EDGE(K, GP_EX, LED_EX, pa)
+                    end do
+                    print '(a,i6,a,es14.6,a,i9)', 'ERROR: Mass violation on proc ', MYPROC, &
+                       '  t=', dg_time, '  local edge ', ged
 #ifdef CMPI
-                       print '(a,2i10,a,2i10)', '  el_in/el_ex (local)', el_in, el_ex, &
-                          '  (global)', abs(IMAP_EL_LG(el_in)), abs(IMAP_EL_LG(el_ex))
-                       print '(a,2i10)', '  edge nodes (global)', abs(NODES_LG(N1)), abs(NODES_LG(N2))
+                    print '(a,2i10,a,2i10)', '  el_in/el_ex (local)', el_in, el_ex, &
+                       '  (global)', abs(IMAP_EL_LG(el_in)), abs(IMAP_EL_LG(el_ex))
+                    print '(a,2i10)', '  edge nodes (global)', abs(NODES_LG(N1)), abs(NODES_LG(N2))
 #else
-                       print '(a,2i10,a,2i10)', '  el_in/el_ex', el_in, el_ex, '  edge nodes', N1, N2
+                    print '(a,2i10,a,2i10)', '  el_in/el_ex', el_in, el_ex, '  edge nodes', N1, N2
 #endif
-                       print '(a,2i2,a,2es12.4,a,es12.4,a,i2)', '  wdflg', wdflg(el_in), wdflg(el_ex), &
-                          '  mass', MASS_EL_IN, MASS_EL_EX, '  F_hat*len*dt', F_HAT*XLEN(GED)*DTDP, '  gp', I
-                       print '(a,3f12.5,a,3es12.4)', '  ze_in/ze_ex/hb at gp', ZE_IN, ZE_EX, HB_IN, &
-                          '  u,v,|e|', U_EDGE, V_EDGE, XLEN(GED)
-                       print '(a,2es12.4,a,2f12.5)', '  areas in/ex', AREAS(EL_IN), AREAS(EL_EX), &
-                          '  mean H in/ex', ZE(1, EL_IN, IRK) + HB(1, EL_IN, 1), ZE(1, EL_EX, IRK) + HB(1, EL_EX, 1)
-                       flush (6)
+                    print '(a,2i2,a,2es12.4,a,es12.4,a,i2)', '  wdflg', wdflg(el_in), wdflg(el_ex), &
+                       '  mass', MASS_EL_IN, MASS_EL_EX, '  F_hat*len*dt', F_HAT*XLEN(GED)*DTDP, '  gp', I
+                    print '(a,3f12.5,a,3es12.4)', '  ze_in/ze_ex/hb at gp', ZE_IN, ZE_EX, HB_IN, &
+                       '  u,v,|e|', U_EDGE, V_EDGE, XLEN(GED)
+                    print '(a,2es12.4,a,2f12.5)', '  areas in/ex', AREAS(EL_IN), AREAS(EL_EX), &
+                       '  mean H in/ex', ZE(1, EL_IN, IRK) + HB(1, EL_IN, 1), ZE(1, EL_EX, IRK) + HB(1, EL_EX, 1)
+                    flush (6)
 #ifdef CMPI
-                       call MPI_ABORT(MPI_COMM_WORLD, MYPROC)
+                    call MPI_ABORT(MPI_COMM_WORLD, MYPROC)
 #else
-                       stop
+                    stop
 #endif
 #else
-                              !uu1(n1) = 0.d0
-                              !uu1(n2) = 0.d0
-                              !vv1(n1) = 0.d0
-                              !vv1(n2) = 0.d0
-                     if (1.01d0*F_HAT*XLEN(GED)*DTDP >= MASS_EL_IN) then
-                       noff(el_in) = 0
-                      else
-                        noff(el_ex) = 0
-                      endif
-                        cycle
+                           !uu1(n1) = 0.d0
+                           !uu1(n2) = 0.d0
+                           !vv1(n1) = 0.d0
+                           !vv1(n2) = 0.d0
+                  if (1.01d0*F_HAT*XLEN(GED)*DTDP >= MASS_EL_IN) then
+                    noff(el_in) = 0
+                   else
+                     noff(el_ex) = 0
+                   endif
+                     cycle
 #endif
-                     end if
+                  end if
 
 !........Check to make sure mass flux is not coming from a dry element
-                        if (wdflg(el_in) == 0) then
+                     if (wdflg(el_in) == 0) then
 ! el_in is dry !
-                           if (f_hat > 0) then
+                        if (f_hat > 0) then
 ! flux going from the dry element (in)
 ! skip flux
-                              ! uu1(n1) = 0.d0
-                              ! uu1(n2) = 0.d0
-                              ! vv1(n1) = 0.d0
-                              ! vv1(n2) = 0.d0
-                             ! U_T = uu2(n1)*TX + vv2(n1)*TY
-                             ! uu1(n1) = U_T*TX
-                             ! vv1(n1) = U_T*TY
-                             ! U_T = uu2(n2)*TX + vv2(n2)*TY
-                             ! uu1(n2) = U_T*TX
-                             ! vv1(n2) = U_T*TY
-                             !call projectMomentum()
-                              cycle
-                           end if
+                           ! uu1(n1) = 0.d0
+                           ! uu1(n2) = 0.d0
+                           ! vv1(n1) = 0.d0
+                           ! vv1(n2) = 0.d0
+                          ! U_T = uu2(n1)*TX + vv2(n1)*TY
+                          ! uu1(n1) = U_T*TX
+                          ! vv1(n1) = U_T*TY
+                          ! U_T = uu2(n2)*TX + vv2(n2)*TY
+                          ! uu1(n2) = U_T*TX
+                          ! vv1(n2) = U_T*TY
+                          !call projectMomentum()
+                           cycle
+                        end if
 
-                        elseif (wdflg(el_ex) == 0) then
+                     elseif (wdflg(el_ex) == 0) then
 
 ! el_ex is dry
-                           if (f_hat < 0) then
+                        if (f_hat < 0) then
 ! flux comming from dry size (ex)
 ! skip flux
-                              ! uu1(n1) = 0.d0
-                              ! uu1(n2) = 0.d0
-                              ! vv1(n1) = 0.d0
-                              ! vv1(n2) = 0.d0
-                             ! U_T = uu1(n1)*TX + vv1(n1)*TY
-                             ! uu1(n1) = U_T*TX
-                             ! vv1(n1) = U_T*TY
-                             ! U_T = uu1(n2)*TX + vv1(n2)*TY
-                             ! uu1(n2) = U_T*TX
-                             ! vv1(n2) = U_T*TY
-                             !call projectMomentum()
-                              cycle
-                           end if
+                           ! uu1(n1) = 0.d0
+                           ! uu1(n2) = 0.d0
+                           ! vv1(n1) = 0.d0
+                           ! vv1(n2) = 0.d0
+                          ! U_T = uu1(n1)*TX + vv1(n1)*TY
+                          ! uu1(n1) = U_T*TX
+                          ! vv1(n1) = U_T*TY
+                          ! U_T = uu1(n2)*TX + vv1(n2)*TY
+                          ! uu1(n2) = U_T*TX
+                          ! vv1(n2) = U_T*TY
+                          !call projectMomentum()
+                           cycle
                         end if
-                     if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*XLEN(GED)*WEGP(I, pa)*F_HAT
-                     do K = 1, 3
+                     end if
+                  if (mb_on) mb_edge_flux(GED) = mb_edge_flux(GED) + 0.5d0*XLEN(GED)*WEGP(I, pa)*F_HAT
+                  do K = 1, 3
 
-                        W_IN = EDFAC_IN*EDGEQ(K, GP_IN, LED_IN, pa)
-                        W_EX = EDFAC_EX*EDGEQ(K, GP_EX, LED_EX, pa)
+                     W_IN = EDFAC_IN*EDGEQ(K, GP_IN, LED_IN, pa)
+                     W_EX = EDFAC_EX*EDGEQ(K, GP_EX, LED_EX, pa)
 
-                        RHS_ZE(K, EL_IN, IRK) = RHS_ZE(K, EL_IN, IRK) - W_IN*F_HAT
-                        RHS_ZE(K, EL_EX, IRK) = RHS_ZE(K, EL_EX, IRK) + W_EX*F_HAT
-                     end do
+                     RHS_ZE(K, EL_IN, IRK) = RHS_ZE(K, EL_IN, IRK) - W_IN*F_HAT
+                     RHS_ZE(K, EL_EX, IRK) = RHS_ZE(K, EL_EX, IRK) + W_EX*F_HAT
                   end do
-               end if wet
+               end do
             end do
 
          end subroutine INTERNAL_EDGE_HYDRO

@@ -83,3 +83,38 @@ boundary forcing time):
   beach_fric 424/147, bowl 9042).
 - bowl's error against the exact solution (output every 240 s, `rk6.sh`) is
   4.2–4.9e-2 m at every dt and scheme: spatial error dominates.
+
+## DG timers and the interior-edge kernel
+
+`ADCIRC_DG_TIMERS=1` prints wall time per DG section at the last step (rank 0).
+`time_bins.sh TAG BIN...` runs bowl_dx50 (51200 elements, 864 steps, dt 1 s)
+and shinnecock (5780 elements, 2401 steps, dt 1.5 s) with each binary, three
+repeats, all binaries of a repeat at the same time on separate cores.
+
+Shinnecock, forward Euler, before the change (share of the DG step):
+interior edges 40%, post-step (jump term, nodal output, momentum areas) 26%,
+slope limiter 18%, area integrals 7%, positive depth 3%. bowl_dx50: interior
+edges 27%, slope limiter 27%, post-step 22%, positive depth 10%.
+
+`INTERNAL_EDGE_HYDRO` now (1) lists the edges with a wet neighbour, (2)
+computes the LLF fluxes for them with the p = 1 Gauss-point and mode loops
+unrolled and `llf_flux` inlined, (3) runs the original scalar wet/dry rules and
+`RHS_ZE` scatter in the original order. Results are bitwise identical to the
+one-pass loop (checked in both builds below; MPI vs serial unchanged).
+
+Interior-edge time (s), median of 3 (`edge_results.tsv`, 2026-12-11):
+
+| build | case | before | after |
+|---|---|---|---|
+| default (`-O2 -march=nocona`) | bowl_dx50 | 5.26 | 3.57 (−32%) |
+| default | shinnecock | 3.61 | 2.42 (−33%) |
+| `-march=native -fopenmp-simd -ffp-contract=off`, loop `!$omp simd` (AVX2) | bowl_dx50 | 5.06 | 3.86 |
+| same | shinnecock | 3.43 | 2.63 |
+
+The whole DG step is 8–14% faster and the run 5–9%. GCC vectorizes the
+flux loop with AVX2 once it is straight-line code (no inner loops, no
+conditional loads: a short-circuit `.or.` or a `merge` of an array element
+blocks if-conversion), but the vector version is ~8% slower than the scalar
+one: the per-element gathers dominate. So the loop carries no simd directive.
+The same SIMD build changes velocities elsewhere in the last printed digit
+(1e-13, non-DG code), so cross-build comparisons are not bitwise.
