@@ -800,7 +800,7 @@ c           ENDDO
          ! jgf: If there are no weirs, then go back through the element
          ! mapping and leave the first subdomain element that maps to a
          ! particular fulldomain element as a "resident" with a positive
-         ! fulldomain element number in IMAP_EL_LG, while giving subsequent 
+         ! fulldomain element number in IMAP_EL_LG, while giving subsequent
          ! subdomain elements that map to that same fulldomain element
          ! a negative value in IMAP_EL_LG (marking them as "ghosts").
          DO I=1,NPROC
@@ -1891,7 +1891,7 @@ C        shared by three different sub-domains
 C        to the local element list
 C
       IF (.true.) then
-      
+
       IF (NELEM.eq.0) NELEM = ONELEM
       !NELEM = ONELEM
       ONELEM = NELEM

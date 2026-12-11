@@ -1577,8 +1577,8 @@ C          WP
                !if (NumNodesNotDefault > 0) then
                !   write(16,*) 'Set absorblayer sigma flux to zero:'
                !   write(16,*) absorblayer_sigma_eta(1,1),
-     &         !               absorblayer_sigma_mnx(1,1), 
-     &         !               absorblayer_sigma_mny(1,1) 
+               !               absorblayer_sigma_mnx(1,1), 
+               !               absorblayer_sigma_mny(1,1) 
                !endif
                AbsLayer_Eta_NodesID => AbsLayerNodesID ;
                AbsLayer_MnX_NodesID => AbsLayerNodesID ;
@@ -2597,7 +2597,8 @@ C     ----------------------------------------------------------------
       SUBROUTINE Apply2DInternalWaveDrag(NP, TK, TKM, U, V, DP,
      & IT)      
       USE GLOBAL, ONLY: CBaroclinic, CORIF, DTDP, NB, NM, IDEN,
-     &                  IFSPROTS, RAMP
+     &                  IFSPROTS
+      USE mod_ramp, ONLY : Ramp
       USE MESH, ONLY: DRVMAP2DSPVEC, UVECTMP, VVECTMP, RVELF
       USE INTERNALTIDE, ONLY: UBar, VBar, UNTIDE
       IMPLICIT NONE

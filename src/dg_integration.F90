@@ -49,14 +49,14 @@ contains
 
 #ifdef CMPI
       use GLOBAL, only: &
-         DTDP, STATIM, RampExtFlux, NRAMP, DRampExtFlux, &
-         DRAMP, NFFR, NBFR, FTIMINC, QNIN1, QNIN2, &
+         DTDP, STATIM, NFFR, NBFR, FTIMINC, QNIN1, QNIN2, &
          ESBIN1, ESBIN2, ETA2, ETA1, noff
 #else
-      use GLOBAL, only: DTDP, STATIM, RampExtFlux, NRAMP, DRampExtFlux, &
-                        DRAMP, NFFR, NBFR, FTIMINC, QNIN1, QNIN2, &
+      use GLOBAL, only: DTDP, STATIM, NFFR, NBFR, FTIMINC, QNIN1, QNIN2, &
                         ESBIN1, ESBIN2, ETA2, ETA1, noff, uu1, vv1
 #endif
+      use mod_ramp, only: NRamp, rampsAt, t_ramps
+      use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
       use mod_sizes, only: MNE, mnp
       use DG, only: ze, rhs_ze
       use BOUNDARIES, only: NVEL, LBCODEI, NFLUXF, NOPE, NETA, NBD
@@ -77,6 +77,7 @@ contains
       integer :: NQEDS
       integer :: I, J, K, NBDI, IRK
       real(SZ) :: time_a, timedg, qtratio
+      type(t_ramps) :: ramps
 
       dg_time = timeh
       if (it == 1) then
@@ -142,22 +143,17 @@ contains
 
 !.....Compute the ramping
 
-      RAMPDG = 1.d0
-      RAMPExtFlux = 1.0d0
-      if (NRAMP >= 1) then
-         if (NRAMP == 1) then
-            RAMPDG = tanh((2.d0*(real(IT, 8) - 1)*DTDP/86400.d0)/DRAMP)
-            RAMPExtFlux = tanh((2.d0*(real(IT, 8) - 1)*DTDP/86400.d0)/DRAMPExtFlux)
-         end if
-         if (NRAMP == 2) then
-            RAMPDG = tanh((2.d0*(real(IT, 8) - 1)*DTDP/86400.d0)/DRAMP)
-            RAMPExtFlux = tanh((2.d0*(real(IT, 8) - 1)*DTDP/86400.d0)/DRAMPExtFlux)
-         end if
-         if (NRAMP == 3) then
-            write (*, *) 'NRAMP = 3 not supported '
-            stop
-         end if
+      ! Forward Euler: the boundary forcing is ramped at the old time level.
+      ! NRAMP = 1 has a single ramp length, so ramps%ramp is also the
+      ! elevation and flux boundary ramp; flux settling (NRAMP > 1) is not
+      ! implemented for DG.
+      if (NRamp > 1) then
+         call terminate(exit_code=ADCIRC_EXIT_FAILURE, &
+                        message="NRAMP > 1 is not supported with DG continuity (IM ending in 4-6)")
       end if
+      ramps = rampsAt(IT - 1, real(IT - 1, 8)*DTDP + STATIM*86400.d0, &
+                      real(IT - 1, 8)*DTDP + STATIM*86400.d0)
+      RAMPDG = ramps%ramp
 
 !.......For non-periodic flux bcs (fort.20)
       ! Copy this from timestep.F
@@ -924,15 +920,15 @@ contains
 
 !..............linearly interpolate from the time-series of the harmonic forcing
                   do IPT = 1, 2
-                     EFA_GPT(IPT) = EFA_DG(JJ, L, IPT); 
-                     EMO_GPT(IPT) = EMO_DG(JJ, L, IPT); 
-                     ARG_GPT(IPT) = ARGJ - EFA_GPT(IPT); 
-                     ZE_GPT(IPT) = EMO_GPT(IPT)*RFF*cos(ARG_GPT(IPT)); 
+                     EFA_GPT(IPT) = EFA_DG(JJ, L, IPT)
+                     EMO_GPT(IPT) = EMO_DG(JJ, L, IPT)
+                     ARG_GPT(IPT) = ARGJ - EFA_GPT(IPT)
+                     ZE_GPT(IPT) = EMO_GPT(IPT)*RFF*cos(ARG_GPT(IPT))
                   end do
 
                   ZEFREQ = 0.5d0*(ZE_GPT(1) + ZE_GPT(2)) + &
-                           0.5d0*(ZE_GPT(2) - ZE_GPT(1))*XEGP(I, pa); 
-                  ZE_EX = ZE_EX + ZEFREQ; 
+                           0.5d0*(ZE_GPT(2) - ZE_GPT(1))*XEGP(I, pa)
+                  ZE_EX = ZE_EX + ZEFREQ
                end do
 
 !.....For non-periodic elevation bcs
@@ -1111,8 +1107,9 @@ contains
 !               are overwritten with the specified elevation at timeh
 !******************************************************************************
    subroutine computeOceanPressure(timeh)
-      use global, only: PER, FACE, FF, EMO, EFA, rampElev, &
+      use global, only: PER, FACE, FF, EMO, EFA, &
                         nbfr, AMIG, ETA2, ESBIN1, ESBIN2
+      use mod_ramp, only: RampElev
       use boundaries, only: NETA, NBD, NOPE
 
       real(sz), intent(in) :: timeh

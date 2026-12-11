@@ -494,7 +494,7 @@ NRAMP
 
    = 7 Same as NRAMP=6, except that a seventh, separate hyperbolic tangent ramp of specified duration (DRAMPWRad, in days relative to cold start time plus FluxSettlingTime) specifically for wave radiation stress forcing will also be read on the DRAMP line. See the description of the DRAMP line for further information.
 
-   = 8 Same as NRAMP=7, except that a delay parameter (DUnRampMete, in days relative to cold start time plus FluxSettlingTime) will also be read from the DRAMP line. The meteorological ramp delay parameter DUnRampMete is useful in cases where a meteorologically-forced run will be hotstarted from a long term meteorologically-free tidal spinup from cold start. The meteorological ramp delay parameter delays the start of the application of the meteorological ramp for the specified length of time, relative to the ADCIRC cold start time. See the description of the DRAMP line for further information.
+   = 8 Same as NRAMP=7, except that a delay parameter (DUnRampMete, in days relative to cold start time; FluxSettlingTime is not added to it) will also be read from the DRAMP line. The meteorological ramp delay parameter DUnRampMete is useful in cases where a meteorologically-forced run will be hotstarted from a long term meteorologically-free tidal spinup from cold start. The meteorological ramp delay parameter delays the start of the application of the meteorological ramp for the specified length of time, relative to the ADCIRC cold start time. See the description of the DRAMP line for further information.
 
 .. _G:
 
@@ -684,7 +684,7 @@ DRAMPWRad
 .. _DUnRampMete:
 
 DUnRampMete
-   The meteorological ramp delay parameter with units of decimal days. It simply delays the application of the meteorological ramp for the specified length of time, relative to the ADCIRC cold start time.
+   The meteorological ramp delay parameter with units of decimal days. It simply delays the application of the meteorological ramp for the specified length of time, relative to the ADCIRC cold start time. The meteorological forcing is zero until then. FluxSettlingTime is not added to it.
 
 .. _A00:
 .. _B00:
@@ -3031,7 +3031,7 @@ IMPLICIT_WEIR
 .. _WEIR_TOTAL_HEAD:
 
 WEIR_TOTAL_HEAD
-   Optional logical value (:ref:`boundaryControl <boundaryControl>`), default .false.: the spilling side of an internal barrier node pair (IBTYPE 4 and 24, and the weirs of IBTYPE 5 and 25) reads its total head, its level above the crest plus the velocity head of the node's velocity toward the weir (the component along the barrier's outward normal, from the momentum equations at the previous time step). The lower side keeps its level, since the velocity that leaves over the crest is lost behind it. The velocity head is fixed during a time step, so the flux still never falls as the spilling side's level rises, and any crest height, including a crest at the bed, is allowed. This holds for both the new time level scheme (:ref:`IMPLICIT_WEIR <IMPLICIT_WEIR>` = .true.) and the previous time step scheme; in the latter the levels still decide the flow direction and whether flow passes. With .false. the spilling side reads its level alone.
+   Optional logical value (:ref:`boundaryControl <boundaryControl>`), default .false.: the spilling side of an internal barrier node pair (IBTYPE 4 and 24, and the weirs of IBTYPE 5 and 25) reads its total head, its level above the crest plus the velocity head of the node's velocity toward the weir (the component toward the node's partner across the barrier, from the momentum equations at the previous time step; this does not depend on the order in which the barrier strings are listed). The lower side keeps its level, since the velocity that leaves over the crest is lost behind it. The velocity head is fixed during a time step, so the flux still never falls as the spilling side's level rises, and any crest height, including a crest at the bed, is allowed. This holds for both the new time level scheme (:ref:`IMPLICIT_WEIR <IMPLICIT_WEIR>` = .true.) and the previous time step scheme; in the latter the levels still decide the flow direction and whether flow passes. With .false. the spilling side reads its level alone.
 
 .. _WEIR_PAIR_BLOCK_JACOBI:
 

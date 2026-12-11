@@ -10088,10 +10088,11 @@ contains
                         history, references, comments, host, &
                         convention, contact, dtdp, ihot, &
                         nolifa, nolica, nolicat, &
-                        ncor, ntip, nws, nramp, statim, &
-                        reftim, rnday, dramp, h0, &
+                        ncor, ntip, nws, statim, &
+                        reftim, rnday, h0, &
                         cori, ntif, nbfr, C3D, inunThresh, &
                         inundationOutput, runid
+      use mod_ramp, only: NRamp, DRamp
       use GLOBAL_3DVS, only: iden, islip, kp, z0s, z0b, theta1, theta2, &
                              ievc, evmin, evcon, alp1, alp2, alp3, igc, nlsd, nvsd, nltd, &
                              nvtd, alp4
@@ -10330,7 +10331,8 @@ contains
 !     in the specified file.
 !-----------------------------------------------------------------------
    subroutine updateMetaData(ncid, myFile)
-      use GLOBAL, only: ihot, nramp, rnday, dramp, h0, rundes, runid
+      use GLOBAL, only: ihot, rnday, h0, rundes, runid
+      use mod_ramp, only: NRamp, DRamp
       use NodalAttributes, only: tau0, cf, eslm
       use GWCE, only: a00, b00, c00
       implicit none
@@ -10404,11 +10406,14 @@ contains
 !-----------------------------------------------------------------------
    subroutine ReadMetaData(ncid, myFile)
 !-----------------------------------------------------------------------
-      use GLOBAL, only: ihot, nramp, rnday, dramp, h0, np_g, ne_g, rundes, runid
+      use GLOBAL, only: ihot, rnday, h0, np_g, ne_g, rundes, runid
+      use mod_ramp, only: setRampSettings
       use NodalAttributes, only: tau0, cf, eslm
       use GWCE, only: a00, b00, c00
       implicit none
       integer :: NCID, dimid_node, dimid_nele
+      integer :: nrampFile
+      real(8) :: drampFile
       type(fileData), intent(INOUT) :: myFile
 
       LOG_SCOPE_TRACED("readMetaData", NETCDFIO_TRACING)
@@ -10416,10 +10421,10 @@ contains
       call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'rundes', rundes))
       call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'runid', runid))
       call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'ihot', ihot))
-      call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'nramp', nramp))
+      call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'nramp', nrampFile))
       call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'tau0', tau0))
       call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'rnday', rnday))
-      call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'dramp', dramp))
+      call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'dramp', drampFile))
       call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'a00', a00))
       call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'b00', b00))
       call CHECK_ERR(nf90_get_att(NCID, NF90_GLOBAL, 'c00', c00))
@@ -10431,6 +10436,7 @@ contains
       call CHECK_ERR(nf90_inquire_dimension(ncid, dimid_node, len=NP_G))
       call CHECK_ERR(nf90_inquire_dimension(ncid, dimid_nele, len=NE_G))
       call CHECK_ERR(nf90_close(NCID))
+      call setRampSettings(nrampFile, drampFile)
 !-----------------------------------------------------------------------
    end subroutine ReadMetaData
 !-----------------------------------------------------------------------
@@ -10485,8 +10491,7 @@ contains
       NBOU_p, NVEL_p, NOPE_p, NP_G_p, SLAM0_p, SFEA0_p, NBVV_p, &
       NVDLL_p, NBDV_p, NVELL_p, X_p, Y_p, &
       IBTYPE_p, IBTYPEE_p, SLAM_p, SFEA_p, &
-      NODECODE_p, G_p, FileFmtRev_p, FileFmtMinor_p, &
-      FileFmtMajor_p, im_p, nscoue_p, nscouv_p, &
+      NODECODE_p, G_p, im_p, nscoue_p, nscouv_p, &
       nscouc_p, nscoum_p, nscouge_p, nscougv_p, nscougc_p, &
       nscougw_p, NM_p, DP_p, RUNDES_p, AGRID_p, title_p, &
       institution_p, source_p, history_p, references_p, comments_p, &
@@ -10504,16 +10509,16 @@ contains
                       SLAM0, SFEA0, AGRID
       use BOUNDARIES, only: NBOU, NVEL, NOPE, NBVV, NVDLL, NBDV, NVELL, &
                             IBTYPE, IBTYPEE, NETA
-      use VERSION, only: FileFmtRev, FileFmtMinor, FileFmtMajor
       use ADC_CONSTANTS, only: G
       use GLOBAL, only: base_date, NODECODE, &
                         NP_G, NE_G, im, nscoue, nscouv, &
                         nscouc, nscoum, nscouge, nscougv, nscougc, nscougw, &
                         RUNDES, title, institution, source, history, &
                         references, comments, host, convention, contact, dtdp, ihot, &
-                        nolifa, nolica, nolicat, ncor, ntip, nws, nramp, statim, &
-                        reftim, rnday, dramp, h0, cori, ntif, nbfr, &
+                        nolifa, nolica, nolicat, ncor, ntip, nws, statim, &
+                        reftim, rnday, h0, cori, ntif, nbfr, &
                         C3D, runid
+      use mod_ramp, only: setRampSettings
       use GLOBAL_3DVS, only: &
          nfen, iden, islip, kp, z0s, z0b, theta1, theta2, &
          ievc, evmin, evcon, alp1, alp2, alp3, igc, nlsd, nvsd, nltd, &
@@ -10544,9 +10549,6 @@ contains
       real(8), intent(in) :: SFEA_p(:)
       integer, intent(in) :: NODECODE_p(:)
       real(8), intent(in) :: G_p
-      integer, intent(in) :: FileFmtRev_p
-      integer, intent(in) :: FileFmtMinor_p
-      integer, intent(in) :: FileFmtMajor_p
       integer, intent(in) :: im_p
       integer, intent(in) :: nscoue_p
       integer, intent(in) :: nscouv_p
@@ -10659,9 +10661,6 @@ contains
       allocate (NODECODE(NP_G_p))
       NODECODE = NODECODE_p
       G = G_p
-      FileFmtRev = FileFmtRev_p
-      FileFmtMinor = FileFmtMinor_p
-      FileFmtMajor = FileFmtMajor_p
       im = im_p
       nscoue = nscoue_p
       nscouv = nscouv_p
@@ -10696,11 +10695,10 @@ contains
       ncor = ncor_p
       ntip = ntip_p
       nws = nws_p
-      nramp = nramp_p
+      call setRampSettings(nramp_p, dramp_p)
       statim = statim_p
       reftim = reftim_p
       rnday = rnday_p
-      dramp = dramp_p
       a00 = a00_p
       b00 = b00_p
       c00 = c00_p

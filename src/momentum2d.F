@@ -538,7 +538,7 @@ C...  Compute the barotropic pressure gradient x area for the element
          DBTPDX2A = BTP2N1*FDX1+BTP2N2*FDX2+BTP2N3*FDX3 
          DBTPDY1A = BTP1N1*FDY1+BTP1N2*FDY2+BTP1N3*FDY3
          DBTPDY2A = BTP2N1*FDY1+BTP2N2*FDY2+BTP2N3*FDY3
-         
+
 C...  WJP: For the new dispersion relation
          IF (CAliDisp) THEN
             ! time 1
@@ -841,12 +841,12 @@ C     Original (incorrect) area integration - for historical comparison
             TEMP_LV_B3=TEMP_LV_B3/AreaIE
          ENDIF
 
-         MOM_LV_X(NM1)=MOM_LV_X(NM1)+TEMP_LV_A1 
+         MOM_LV_X(NM1)=MOM_LV_X(NM1)+TEMP_LV_A1
          MOM_LV_X(NM2)=MOM_LV_X(NM2)+TEMP_LV_A2
          MOM_LV_X(NM3)=MOM_LV_X(NM3)+TEMP_LV_A3
-         MOM_LV_Y(NM1)=MOM_LV_Y(NM1)+TEMP_LV_B1 
-         MOM_LV_Y(NM2)=MOM_LV_Y(NM2)+TEMP_LV_B2 
-         MOM_LV_Y(NM3)=MOM_LV_Y(NM3)+TEMP_LV_B3 
+         MOM_LV_Y(NM1)=MOM_LV_Y(NM1)+TEMP_LV_B1
+         MOM_LV_Y(NM2)=MOM_LV_Y(NM2)+TEMP_LV_B2
+         MOM_LV_Y(NM3)=MOM_LV_Y(NM3)+TEMP_LV_B3
          IF (trace_node.GT.0) THEN
             IF (NM1.EQ.trace_node.OR.NM2.EQ.trace_node
      &          .OR.NM3.EQ.trace_node) THEN
@@ -1580,7 +1580,7 @@ Corbitt 120322: Localized Advection
             H2N2=ze_nodal(2,IE,2) + dp(nm2)
             H2N3=ze_nodal(3,IE,2) + dp(nm3)
          endif
-            
+
          QX1N1=QX1(NM1)
          QX1N2=QX1(NM2)
          QX1N3=QX1(NM3)

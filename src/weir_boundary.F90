@@ -180,6 +180,7 @@ module TIME_VARYING_WEIR_BOUNDARY
       integer :: LOOP !...Should this schedule loop?
       integer :: NLOOPS !...How many times should it loop
       integer :: LOOPSCOMPLETE !...How many loops we've completed
+      logical :: STARTED !...Has the current section begun?
       integer, pointer :: NSECTIONS !...How many sections are in the schedule
       real(8) :: PREVEND !...Previous schedule end
       real(8) :: BARHT_START !...Starting barrier height
@@ -761,9 +762,10 @@ contains
       real(8) :: PREVEND
       real(8) :: BARHT_START
       real(8) :: OFFSET
+      real(8) :: RELTIME
       integer :: MYSEC
       integer :: NNBB1, NNBB2
-      real(8), parameter :: eps = epsilon(1d0)
+      real(8), parameter :: ttol = 1d-6 !...time tolerance (s)
       character(1024) :: ScratchMessage
 
       LOG_SCOPE_TRACED("COMPUTE_BARRIER_HEIGHT_SCHEDULE", WEIR_BOUNDARY_TRACING)
@@ -781,16 +783,26 @@ contains
       MYSEC = BAR_SCHEDULE(MYIDX)%MYSEC
       PREVEND = BAR_SCHEDULE(MYIDX)%PREVEND
       OFFSET = BAR_SCHEDULE(MYIDX)%OFFSET
+      RELTIME = TIMELOC - PREVEND - OFFSET
 
-      !...............IF THIS IS THE FIRST TIMESTEP IN THIS SECTINO OF THE
+      !...............A SECTION BEGINS AT THE FIRST TIME STEP AT OR AFTER ITS START
+      !               TIME AND CONCLUDES AT THE FIRST ONE AT OR AFTER ITS END TIME.
+      !               A SECTION THAT STARTS WHERE THE PREVIOUS ONE ENDS (OR THE
+      !               FIRST SECTION OF THE NEXT LOOP) BEGINS AT THE NEXT TIME STEP;
+      !               ITS ELEVATION IS INTERPOLATED IN TIME FROM ITS START TIME, SO
+      !               THE BARRIER FOLLOWS THE SCHEDULE WITHOUT A STEP. BETWEEN
+      !               SECTIONS THE BARRIER KEEPS ITS ELEVATION.
+
+      !...............IF THIS IS THE FIRST TIMESTEP IN THIS SECTION OF THE
       !               SCHEDULE, THEN SET UP THE VARIABLES NEEDED
-      if (abs(BAR_SCHEDULE(MYIDX)%SECTION(MYSEC)%BAR_DEG_START - &
-              (TIMELOC - PREVEND - OFFSET)) < eps) then
+      if ((.not. BAR_SCHEDULE(MYIDX)%STARTED) .and. &
+          (RELTIME >= BAR_SCHEDULE(MYIDX)%SECTION(MYSEC)%BAR_DEG_START - ttol)) then
+         BAR_SCHEDULE(MYIDX)%STARTED = .true.
 
          !...................THIS IS THE BARRIER HEIGHT AT THE START OF THIS
-         !                   PORTION OF THE SCHEDULE. SAVE IT FOR LINEAR
-         !                   INTERPOLATION
-         BARHT_START = BARINHT2(MYIDX)
+         !                   PORTION OF THE SCHEDULE, THE PRESENT ONE. SAVE IT
+         !                   FOR LINEAR INTERPOLATION
+         BARHT_START = BAR_HEIGHT
          BAR_SCHEDULE(MYIDX)%BARHT_START = BARHT_START
 
          !...................GET THE NODE NUMBER
@@ -879,8 +891,8 @@ contains
          !...................THIS IS THE END OF A SCHEDULE SECTION, WE NEED TO
          !                   INCREMENT COUNTERS AND PREPARE FOR THE NEXT SECTION
          !                   OF THE SCHEDULE
-      elseif (abs(BAR_SCHEDULE(MYIDX)%SECTION(MYSEC)% &
-                  BAR_DEG_END - (TIMELOC - PREVEND - OFFSET)) < eps) then
+      elseif (BAR_SCHEDULE(MYIDX)%STARTED .and. &
+              (RELTIME >= BAR_SCHEDULE(MYIDX)%SECTION(MYSEC)%BAR_DEG_END - ttol)) then
 
          !...................GET NODE NUMBER AND INFORM SCREEN AND UNIT 16
          NNBB1 = NBV(MYIDX)
@@ -891,12 +903,14 @@ contains
 #endif
          call allMessage(INFO, ScratchMessage)
 
-         !...................CALL THE LAST LINEAR INTERPOLATION
+         !...................CALL THE LAST LINEAR INTERPOLATION, AT THE END TIME
+         !                   OF THE SECTION (THE FINAL ELEVATION)
          BARHT_START = BAR_SCHEDULE(MYIDX)%BARHT_START
-         call COMPUTE_BARRIER_HEIGHT_LINEAR(MYIDX, TIMELOC, &
+         call COMPUTE_BARRIER_HEIGHT_LINEAR(MYIDX, BAR_DEG_END(MYIDX), &
                                             BAR_HEIGHT_CURRENT, BAR_HEIGHT, BARHT_START)
 
          !...................INCREMENT SCHEDULE SECTION
+         BAR_SCHEDULE(MYIDX)%STARTED = .false.
          BAR_SCHEDULE(MYIDX)%MYSEC = MYSEC + 1
 
          !...................CHECK TO SEE IF THIS IS THE END OF THE SCHEDULE.
@@ -932,10 +946,7 @@ contains
 
          !...............THE CASE FOR THE MIDDLE OF THE SCHEDULE. CONTINUE WITH
          !               THE INTERPOLATION
-      elseif ((BAR_SCHEDULE(MYIDX)%SECTION(MYSEC)%BAR_DEG_START &
-               < TIMELOC - PREVEND - OFFSET) .and. &
-              (BAR_SCHEDULE(MYIDX)%SECTION(MYSEC)%BAR_DEG_END &
-               > TIMELOC - PREVEND - OFFSET)) then
+      elseif (BAR_SCHEDULE(MYIDX)%STARTED) then
          BARHT_START = BAR_SCHEDULE(MYIDX)%BARHT_START
          call COMPUTE_BARRIER_HEIGHT_LINEAR(MYIDX, TIMELOC, &
                                             BAR_HEIGHT_CURRENT, BAR_HEIGHT, BARHT_START)
@@ -1382,7 +1393,7 @@ contains
             BAR_DEG_END = TimeEndDay*86400d0 + &
                           TimeEndHour*3600d0 + &
                           TimeEndMin*60d0 + &
-                          TimeStartSec + &
+                          TimeEndSec + &
                           HOTSEC
             MYSCHED%SECTION(I)%BAR_DEG_START = BAR_DEG_START
             MYSCHED%SECTION(I)%BAR_DEG_END = BAR_DEG_END
@@ -1480,6 +1491,7 @@ contains
                   SCHEDULE_LIST(I)
                BAR_SCHEDULE(INDEX1)%SID = I
                BAR_SCHEDULE(INDEX1)%MYSEC = 1
+               BAR_SCHEDULE(INDEX1)%STARTED = .false.
                BAR_SCHEDULE(INDEX1)%LOOP = LOOP
                BAR_SCHEDULE(INDEX1)%NLOOPS = NLOOPS
                BAR_SCHEDULE(INDEX1)%NSECTIONS => &
@@ -1494,6 +1506,7 @@ contains
                      SCHEDULE_LIST(I)
                   BAR_SCHEDULE(INDEX2)%SID = I
                   BAR_SCHEDULE(INDEX2)%MYSEC = 1
+                  BAR_SCHEDULE(INDEX2)%STARTED = .false.
                   BAR_SCHEDULE(INDEX2)%LOOP = LOOP
                   BAR_SCHEDULE(INDEX2)%NLOOPS = NLOOPS
                   BAR_SCHEDULE(INDEX2)%NSECTIONS => &
@@ -1692,7 +1705,8 @@ end module TIME_VARYING_WEIR_BOUNDARY
 !-----------------------------------------------------------------------
 module WEIR_FLUX
    use ADC_CONSTANTS, only: G
-   use GLOBAL, only: ETA2, RAMPINTFLUX
+   use GLOBAL, only: ETA2
+   use mod_ramp, only: RampIntFlux
    use mod_logging, only: t_log_scope, init_log_scope, DEBUG, allMessage
    use BOUNDARIES, only: LBCODEI, NBV
    use TIME_VARYING_WEIR_BOUNDARY, only: COMPUTE_BARRIER_HEIGHT, &
@@ -1801,7 +1815,7 @@ contains
       use BOUNDARIES, only: BARINCFSB, BARINCFSP, &
                             NVELL, IBCONN, BARINHT, CSII, SIII
       use GLOBAL, only: NIBNODECODE, TVW, NODECODE, UU1, VV1
-      use WEIR_PAIRS, only: WEIR_TOTAL_HEAD
+      use WEIR_PAIRS, only: WEIR_TOTAL_HEAD, TOWARD_PARTNER
       implicit none
       integer, intent(IN), target :: BARRIER_INDEX
       integer, intent(IN), target :: BOUNDARY
@@ -1815,7 +1829,7 @@ contains
       integer, pointer :: I, J, K
       real(8) :: RBARWL1, RBARWL2
       real(8) :: RBARWL1F, RBARWL2F
-      real(8) :: RBARWE1, RBARWE2, VN
+      real(8) :: RBARWE1, RBARWE2, VN, SN
 
       LOG_SCOPE_TRACED("COMPUTE_INTERNAL_BOUNDARY_FLUX", WEIR_BOUNDARY_TRACING)
 
@@ -1890,16 +1904,18 @@ contains
 #endif
       !..............With WEIR_TOTAL_HEAD, each side reads its total head: its
       !              level above the crest plus the velocity head of its velocity
-      !              toward the weir at time level n (this entry's outward normal
-      !              on this side, its reverse on the other side). The levels
+      !              toward the weir at time level n (this entry's normal turned
+      !              toward the partner node on this side, its reverse on the other
+      !              side). The levels
       !              still decide the direction and whether a side can spill; the
       !              receiving side's level is used as is in the formula.
       RBARWE1 = RBARWL1
       RBARWE2 = RBARWL2
       if (WEIR_TOTAL_HEAD) then
-         VN = max(UU1(NNBB1)*CSII(I) + VV1(NNBB1)*SIII(I), 0.d0)
+         SN = TOWARD_PARTNER(I, NNBB1, NNBB2)
+         VN = max(SN*(UU1(NNBB1)*CSII(I) + VV1(NNBB1)*SIII(I)), 0.d0)
          RBARWE1 = RBARWL1 + VN*VN/(2.d0*G)
-         VN = max(-(UU1(NNBB2)*CSII(I) + VV1(NNBB2)*SIII(I)), 0.d0)
+         VN = max(-SN*(UU1(NNBB2)*CSII(I) + VV1(NNBB2)*SIII(I)), 0.d0)
          RBARWE2 = RBARWL2 + VN*VN/(2.d0*G)
       end if
       RBARWL1F = 2.d0*RBARWE1/3.d0
@@ -2219,7 +2235,7 @@ contains
    !     WHEN A WEIR IS SUBMERGED ON BOTH SIDES. SB
    !-----------------------------------------------------------------------
    subroutine COMPUTE_INTERNAL_BOUNDARY64_FLUX( &
-      BARRIER_INDEX, BOUNDARYNODE, BOUNDARY, TIMELOC, FLUX)
+      BARRIER_INDEX, BOUNDARYNODE, BOUNDARY, TIMELOC, FLUX, RAMP_INTFLUX)
 
       use BOUNDARIES, only: BARINCFSB, BARINCFSP, &
                             NVELL, NBV, IBCONN, BARINHT, ISSUBMERGED64, BNDEDGE3RD
@@ -2231,6 +2247,7 @@ contains
       integer, intent(IN), target :: BOUNDARYNODE
       real(8), intent(IN) :: TIMELOC
       real(8), intent(OUT) :: FLUX
+      real(8), intent(IN), optional :: RAMP_INTFLUX !< internal flux ramp; RampIntFlux if absent
 
       integer :: NNBB1, NNBB2
       integer :: NNBB1WN, NNBB2WN
@@ -2242,8 +2259,12 @@ contains
       real(8) :: RBARWL1, RBARWL2, RBARWLL
       real(8) :: RBARWL1F, RBARWL2F
       logical :: CHECK
+      real(8) :: RAMPIF
 
       LOG_SCOPE_TRACED("COMPUTE_INTERNAL_BOUNDARY64_FLUX", WEIR_BOUNDARY_TRACING)
+
+      RAMPIF = RampIntFlux
+      if (present(RAMP_INTFLUX)) RAMPIF = RAMP_INTFLUX
 
       !...............SIMPLIFY VARIABLES
       I => BARRIER_INDEX
@@ -2441,7 +2462,7 @@ contains
                 FORCEDWET == 1) then
                FLUX = 0.0d0
             else
-               FLUX = -RampIntFlux*RBARWL2*BARINCFSB(I)* &
+               FLUX = -RAMPIF*RBARWL2*BARINCFSB(I)* &
                       (2.d0*G*(RBARWL1 - RBARWL2))**0.5d0
             end if
          else
@@ -2450,7 +2471,7 @@ contains
                 FORCEDWET == 1) then
                FLUX = 0.0d0
             else
-               FLUX = -RampIntFlux*BARINCFSP(I)*RBARWL1F* &
+               FLUX = -RAMPIF*BARINCFSP(I)*RBARWL1F* &
                       (RBARWL1F*G)**0.5d0
             end if
          end if
@@ -2472,7 +2493,7 @@ contains
                 FORCEDWET == 1) then
                FLUX = 0.0d0
             else
-               FLUX = RampIntFlux*RBARWL1*BARINCFSB(I)* &
+               FLUX = RAMPIF*RBARWL1*BARINCFSB(I)* &
                       (2.0d0*G*(RBARWL2 - RBARWL1))**0.5d0
                ! WRITE(*,*) "Receiving flux, subcritical"
                ! NIBNODECODE(NNBB1)=1
@@ -2483,7 +2504,7 @@ contains
                 FORCEDWET == 1) then
                FLUX = 0.0d0
             else
-               FLUX = RampIntFlux*BARINCFSP(I)*RBARWL2F* &
+               FLUX = RAMPIF*BARINCFSP(I)*RBARWL2F* &
                       (RBARWL2F*G)**0.5d0
                ! WRITE(*,*) "Receiving flux, supercritical"
                ! NIBNODECODE(NNBB1)=1
@@ -2508,8 +2529,8 @@ contains
    subroutine COMPUTE_CROSS_BARRIER_PIPE_FLUX(IDX, FLUX)
       use BOUNDARIES, only: NBV, IBCONN, PIPEHT, PIPEDIAM, PIPECOEF
       use ADC_CONSTANTS, only: G, PI
-      use GLOBAL, only: NODECODE, NIBNODECODE, ETA2, &
-                        RampIntFlux
+      use GLOBAL, only: NODECODE, NIBNODECODE, ETA2
+      use mod_ramp, only: RampIntFlux
 
       implicit none
       integer, intent(IN) :: IDX
@@ -2786,7 +2807,7 @@ contains
       real(8), intent(IN) :: RAMP_CURR !...internal flux ramp at level n
       real(8), allocatable :: G1(:), G2(:), ETA2SAVE(:)
       integer, allocatable :: NODECODESAVE(:)
-      real(8) :: RAMPSAVE, GX
+      real(8) :: GX
       logical :: TVWSAVE
       integer :: I
 
@@ -2797,8 +2818,6 @@ contains
       G2 = 0d0
 
       !...Unramped fluxes; no time-varying weir updates while rebuilding
-      RAMPSAVE = RAMPINTFLUX
-      RAMPINTFLUX = 1d0
       TVWSAVE = INT_TVW
       INT_TVW = .false.
 
@@ -2818,7 +2837,6 @@ contains
       ETA2 = ETA2SAVE
       call FLUXES64(G2)
 
-      RAMPINTFLUX = RAMPSAVE
       INT_TVW = TVWSAVE
       NODECODE = NODECODESAVE
 
@@ -2860,7 +2878,8 @@ contains
             case (64)
                do J = 1, NVELL(K)*2
                   II = II + 1
-                  call COMPUTE_INTERNAL_BOUNDARY64_FLUX(II, J, K, TIMELOC, G(II))
+                  call COMPUTE_INTERNAL_BOUNDARY64_FLUX(II, J, K, TIMELOC, G(II), &
+                                                        RAMP_INTFLUX=1d0)
                end do
             case (4, 24, 5, 25)
                II = II + NVELL(K)*2

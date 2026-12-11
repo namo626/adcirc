@@ -861,8 +861,9 @@ C----------------------------------------------------------------------
       subroutine getMeteorologicalForcing(nws, timeloc, wsx2, wsy2, pr2,
      &   wvnxout, wvnyout)
       use owiwind,only : nws12get, findStormCenter    ! sb added 09/xx/2006     
-      use global, only : ciceout, h0, eta2, ncice, rampmete,
+      use global, only : ciceout, h0, eta2, ncice,
      &   sponge, res_bc_flag, IDEN, SigTS, cice1, cice2, IFSPROTS
+      use mod_ramp, only : RampMete
       USE ADC_CONSTANTS, only: g
       use nodalAttributes, only : applyDirectionalWindReduction,
      &   loadCanopyCoef, loadDirEffRLen, applyCanopyCoefficient
@@ -1768,9 +1769,10 @@ C----------------------------------------------------------------------
       subroutine coldstartMeteorologicalForcing(nws)
       use mod_sizes, only : gblinputdir, inputdir
       USE ADC_CONSTANTS, only: g, mb2pa
-      use global, only : ciceout, h0, eta2, ncice, rampmete,
+      use global, only : ciceout, h0, eta2, ncice,
      &   sponge, res_bc_flag, statim, wsx1, wsy1, wsx2, wsy2, pr2, pr1,
-     &   cice1, cice2
+     &   cice1, cice2, dtdp
+      use mod_ramp, only : RampMete, FluxSettlingIT, t_ramps, rampsAt
       use owiwind,only : nws12init, nws12get, findStormCenter    ! sb added 09/xx/2006
       use nodalAttributes, only : applyDirectionalWindReduction,
      &   loadCanopyCoef, loadDirEffRLen, applyCanopyCoefficient
@@ -1792,6 +1794,7 @@ Casey 180318: Added for NWS=13
       integer :: nhg ! node number temp
       real(8) :: bf ! blend factor for multiple sets of wind data
       integer :: i ! node loop counter
+      type(t_ramps) :: ramps0 ! the ramps at the start time
 
       LOG_SCOPE_TRACED("coldStartMeteorologicalForcing", WIND_TRACING)
 
@@ -1862,6 +1865,7 @@ C....                           to correspond with having only a global wind fil
          CALL NWS4GET()
          wvnx1 = wvnx2
          wvny1 = wvny2
+         prn1 = prn2
          CALL NWS4GET()
       ENDIF
 
@@ -1881,6 +1885,7 @@ C....                           to correspond with having only a global wind fil
          CALL NWS6GET()
          wvnx1 = wvnx2
          wvny1 = wvny2
+         prn1 = prn2
          CALL NWS6GET()
          WTIME1 = STATIM*86400.D0
          WTIME2 = WTIME1 + WTIMINC
@@ -1898,6 +1903,7 @@ C         READ(22,*) (NHG,WVNX2(I),WVNY2(I),PRN2(I),I=1,NP)
          CALL NWS7GET()
          wvnx1 = wvnx2
          wvny1 = wvny2
+         prn1 = prn2
          CALL NWS7GET()
          WTIME1 = STATIM*86400.D0
          WTIME2 = WTIME1 + WTIMINC
@@ -2072,12 +2078,37 @@ C....tcm v51.06.02: Added NWS=16,-16 for reading ASCII GFDL Met data
          WVNX1 = WVNX2
          WVNY1 = WVNY2
       endif
+      !
+      ! The pressure at the start time. The first time step interpolates
+      ! in time from PR2, so leaving PR2 at the background pressure
+      ! drops the atmospheric pressure gradient for the first step
+      ! whenever the met ramp is not 0 at the start (e.g. NRAMP = 0).
+      ! PR2 is set to the pressure that the time stepping forms at the
+      ! start time, with the met ramp there: from PRN1, the record at
+      ! WTIME1 = start time, for the interpolated formats, and from PRN2
+      ! for the parametric vortex models. NWS = 1 has no record at the
+      ! start time; NWS = 10 and 11 begin the first wind interval at the
+      ! background (PRN1); NWS = 15, 16, 29 and 30 keep the background.
+      ! With a met ramp that is 0 at the start, PR2 is unchanged. The
+      ! ramp is the time stepping's at IT = 0, TimeLoc = STATIM*86400.
+      ramps0 = rampsAt(0, statim*86400.d0,
+     &   dble(-FluxSettlingIT - 10)*dtdp + statim*86400.d0)
+      select case (abs(nws))
+      case (2, 4, 5, 6, 7, 12, 13, 14)
+         do i = 1, np
+            PR2(i) = PRBCKGRND_MH2O
+     &             + ramps0%mete*(PRN1(i) - PRBCKGRND_MH2O)
+         end do
+      case (8, 19, 20)
+         do i = 1, np
+            PR2(i) = PRBCKGRND_MH2O
+     &             + ramps0%mete*(PRN2(i) - PRBCKGRND_MH2O)
+         end do
+      end select
 
 C----------------------------------------------------------------------
       end subroutine coldstartMeteorologicalForcing
 C----------------------------------------------------------------------
-
-
 
 C----------------------------------------------------------------------
 C                   S U B R O U T I N E
@@ -2089,9 +2120,10 @@ C----------------------------------------------------------------------
      &   wvnxout, wvnyout, timeloc, rampmete2)
       use mod_sizes, only : gblinputdir, inputdir
       USE ADC_CONSTANTS, only: g
-      use global, only : ciceout, h0, eta2, ncice, rampmete,
+      use global, only : ciceout, h0, eta2, ncice,
      &   sponge, res_bc_flag, statim, dtdp, dtdphs, iths,
      &   IDEN, SigTS, cice1, cice2, IFSPROTS
+      use mod_ramp, only : RampMete
       use owiwind,only : nws12init, nws12get, findStormCenter    ! sb added 09/xx/2006
       use nodalAttributes, only : applyDirectionalWindReduction,
      &   loadCanopyCoef, loadDirEffRLen, applyCanopyCoefficient
@@ -2303,6 +2335,7 @@ C     from wind velocity.
          CALL NWS4GET()  !TCM v49.02 Added read for rec. 1
          wvnx1 = wvnx2
          wvny1 = wvny2
+         prn1 = prn2
          CALL NWS4GET()
          DO IT=1,ITHS
             TIMEIT=IT*DTDPHS + STATIM*86400.D0 ! kmd48.33bc - changed the DTDP to DTDPHS
@@ -2353,6 +2386,7 @@ C  tcm v49.16 20100617
          CALL NWS4GET()
          wvnx1 = wvnx2
          wvny1 = wvny2
+         prn1 = prn2
          CALL NWS4GET()
          DO I=1,NP
             WINDX = WVNX1(I)
@@ -2494,6 +2528,7 @@ C     The following CALL statement should be uncommented for normal operation
          CALL NWS6GET()
          wvnx1 = wvnx2
          wvny1 = wvny2
+         prn1 = prn2
          CALL NWS6GET()
          WTIME1=TimeLoc
          WTIME2=WTIME1+WTIMINC
@@ -2539,6 +2574,7 @@ C
          CALL NWS7GET()  !TCMv49.02 Changed (WVNX2,WVNY2,PRN2) to (WVNX1,WVNY1,PRN1)
          wvnx1 = wvnx2
          wvny1 = wvny2
+         prn1 = prn2
          CALL NWS7GET()
          WTIME1=TimeLoc
          WTIME2=WTIME1+WTIMINC
@@ -2564,6 +2600,7 @@ C  tcm v49.16 20100617
          CALL NWS7GET()
          wvnx1 = wvnx2
          wvny1 = wvny2
+         prn1 = prn2
          CALL NWS7GET()
          WTIME1=TimeLoc
          WTIME2=WTIME1+WTIMINC

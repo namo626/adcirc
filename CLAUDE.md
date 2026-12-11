@@ -119,6 +119,14 @@ far too early. Test cases: `rain_basin`, `rain_plane`, `rain_basin_stop`,
   flux (`fluxtype=1`) is kept, though unused. Prefer small, targeted edits there.
 - Fortran sources mix fixed form (`.F`) and free form (`.F90`). Match the form of
   the file you are editing.
+- Ramps: the DG step takes its boundary ramp from upstream's `mod_ramp`
+  (`rampsAt` at the old time level, forward Euler). `NRAMP > 1` (flux
+  settling) is rejected with DG. With DG, velocity output is not masked at dry
+  nodes (`VelDescript % ConsiderWetDry = .not. dg_cont` in `write_output.F`).
+- Upstream PR branches: `namo626/dgcg-core` (IM 4) and `namo626/dgcg-rain`
+  (IM 5/6, on top of core), one commit each on upstream main, in worktrees
+  under `.claude/worktrees/`. Their `src`, `prep`, `cmake` and
+  `CMakeLists.txt` match this branch; keep them in step when the code changes.
 - Follow `FORTRAN_CONVENTIONS.md` for new code: upstream style rules, the exact
   lint/strict-build commands, project rules the linters miss, and a
   pre-commit checklist. Like this file, it stays out of upstream PRs.
