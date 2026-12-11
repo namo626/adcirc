@@ -20,7 +20,7 @@ end=$(date +%s.%N)
 wall=$(python3 -c "print($end - $start)")
 nsteps=$(python3 -c "print(round($rnday*86400/$dt))")
 note=ok
-pat="fatal error|[^a-z]nan|abort|exceed|unstable|negative depth|mass violation"
+pat="fatal error|[^a-z]nan|abort|exceed|unstable|negative depth|negative mean depth|mass violation"
 grep -iE "$pat" log.txt | grep -qvi nonfatal && note=$(grep -iE "$pat" log.txt | grep -vi nonfatal | head -1 | tr -s ' \t' ' ' | cut -c1-80)
 grep -qi "nonfatal" log.txt && note="$note (nonfatal input warning)"
 grep -q "^ *ADCIRC terminating normally\|ADCIRC_Final: ADCIRC terminating normally" log.txt || { [[ $note == ok* ]] && note="did not finish"; }

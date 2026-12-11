@@ -555,13 +555,33 @@ CONTAINS
       RK_STAGE = 1
       RK_ORDER = 1
       ! ADCIRC_DG_RK="stages,order" selects an SSP RK scheme from RK_TIME
-      ! (e.g. "3,3"); default forward Euler.
+      ! (e.g. "3,3"); default forward Euler. Only the schemes RK_TIME defines
+      ! are accepted: (1,1), (s>=2,2), (3..8,3) and (5..8,4).
       block
          character(len=16) :: v
-         integer :: st
+         integer :: st, ios
+         logical :: valid
          call get_environment_variable('ADCIRC_DG_RK', v, status=st)
          if (st == 0 .and. len_trim(v) > 0) then
-            read (v, *) RK_STAGE, RK_ORDER
+            read (v, *, iostat=ios) RK_STAGE, RK_ORDER
+            valid = ios == 0
+            if (valid) then
+               select case (RK_ORDER)
+               case (1)
+                  valid = RK_STAGE == 1
+               case (2)
+                  valid = RK_STAGE >= 2
+               case (3)
+                  valid = RK_STAGE >= 3 .and. RK_STAGE <= 8
+               case (4)
+                  valid = RK_STAGE >= 5 .and. RK_STAGE <= 8
+               case default
+                  valid = .false.
+               end select
+            end if
+            if (.not. valid) call terminate(exit_code=ADCIRC_EXIT_FAILURE, message= &
+               'ADCIRC_DG_RK="'//trim(v)//'" is not "stages,order" with a scheme RK_TIME defines: '// &
+               '1,1 or s,2 (s>=2) or s,3 (3<=s<=8) or s,4 (5<=s<=8).')
             if (myproc == 0) write (*, '(a,i2,a,i2)') ' DG: SSP RK stages', RK_STAGE, ' order', RK_ORDER
          end if
       end block
@@ -623,6 +643,12 @@ CONTAINS
       !.....Obtain RK time scheme parameters
 
       CALL RK_TIME()
+      ! Each Shu-Osher row must be a convex combination with a positive step
+      do i = 1, NRK
+         if (abs(sum(ATVD(i, 1:i)) - 1.d0) > 1.d-10 .or. BTVD(i, i) <= 0.d0) &
+            call terminate(exit_code=ADCIRC_EXIT_FAILURE, message= &
+            'RK_TIME produced invalid SSP coefficients for this ADCIRC_DG_RK scheme')
+      end do
 
       !.....Compute the degrees of freedom per element
 

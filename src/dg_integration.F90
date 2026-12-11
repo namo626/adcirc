@@ -61,11 +61,13 @@ module dg_integration
    logical :: ocean_check_on = .false.
    integer :: ocean_unit
 
-   ! Mass-violation check in INTERNAL_EDGE_HYDRO (EXPERIMENT). By default it
-   ! compares an edge's flux over the whole step DTDP with the element mass.
-   ! In Shu-Osher form, RK stage irk applies a forward Euler substep of
-   ! BTVD(irk,irk)/ATVD(irk,irk)*DTDP to ZE(:,:,irk); ADCIRC_DG_STAGECHECK=1
-   ! uses that substep instead (identical for forward Euler and SSP(3,3)).
+   ! Mass-violation check (EXPERIMENT). By default INTERNAL_EDGE_HYDRO aborts
+   ! when one edge's flux over the whole step DTDP would empty an element. For
+   ! multi-stage SSP schemes that is too strict (stage substeps are shorter)
+   ! and, for SSP(4,2)/(5,2), not the true condition either. With
+   ! ADCIRC_DG_STAGECHECK=1 the per-edge check is off and stage_mean_depth_check
+   ! aborts if any element's mean depth is <= 0 after a stage update: exact for
+   ! any scheme, and looser than the per-edge check also for forward Euler.
    logical :: stage_check = .false.
 
    public :: DG_HYDRO_TIMESTEP
@@ -241,7 +243,9 @@ contains
       call check_element_depth(IT, irk)
       call check_edge_depth(IT, irk)
 #endif
-         TIMEDG = TIME_A - DTDP
+         ! Stage time t^n + c_irk*dt for the boundary forcing (DTVD(1) = 0, so
+         ! forward Euler uses t^n)
+         TIMEDG = TIME_A - DTDP + DTVD(IRK)*DTDP
 
 !.....Compute the ramping
 
@@ -330,6 +334,7 @@ contains
          call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
 #endif
          call nan_check(it, irk, irk + 1, 'flux update')
+         if (stage_check) call stage_mean_depth_check(it, irk)
 
          call slopelimiter(IRK)
          call nan_check(it, irk, irk + 1, 'slope limiter')
@@ -412,6 +417,31 @@ contains
 #endif
       end do
    end subroutine nan_check
+
+   subroutine stage_mean_depth_check(it, irk)
+      !! ADCIRC_DG_STAGECHECK=1: abort if the Shu-Osher update of stage irk left
+      !! any element with mean depth ZE(1)+HB(1) <= 0. The positive-depth
+      !! operator cannot repair a negative mean (it would abort at the next
+      !! stage), so this is the exact positivity condition for any SSP scheme.
+      use mesh, only: AREAS
+      implicit none
+      integer, intent(in) :: it, irk
+      integer :: j
+      do j = 1, MNE
+         if (ZE(1, j, irk + 1) + HB(1, j, 1) > 0.d0) cycle
+         write (*, '(a,i8,a,i2,a,es14.6,a,i9)') ' ERROR: negative mean depth at step', it, &
+            ' stage', irk, '  t=', dg_time, '  element', j
+         write (*, '(a,es12.4,a,es12.4,a,i2,a,es12.4)') '  mean H after stage', &
+            ZE(1, j, irk + 1) + HB(1, j, 1), '  before', ZE(1, j, irk) + HB(1, j, 1), &
+            '  wdflg', wdflg(j), '  area', AREAS(j)
+         flush (6)
+#ifdef CMPI
+         call MPI_ABORT(MPI_COMM_WORLD, MYPROC)
+#else
+         stop
+#endif
+      end do
+   end subroutine stage_mean_depth_check
 
    subroutine ocean_pressure_jump(it, t)
       !! For ocean_p_mode == 2, add the boundary analogue of the eq. (4) jump term
@@ -805,11 +835,6 @@ contains
             real(SZ) :: EDFAC_IN, EDFAC_EX
             real(SZ) :: XLEN_EL_IN, XLEN_EL_EX
             real(SZ) :: MASS_EL_IN, MASS_EL_EX
-            real(SZ) :: DT_CHK
-
-            ! Time step used by the mass-violation check (see stage_check)
-            DT_CHK = DTDP
-            if (stage_check .and. ATVD(IRK, IRK) > 0.d0) DT_CHK = DTDP*BTVD(IRK, IRK)/ATVD(IRK, IRK)
 
             do L = 1, NIEDS
 
@@ -898,9 +923,10 @@ contains
 !.....Check if the flux is large enough to dry up the elements
 !.....1.01D0 is a safty factor.
 
-                     if ((1.01d0*F_HAT*XLEN(GED)*DT_CHK >= MASS_EL_IN) &
-                         .or. (1.01d0*F_HAT*XLEN(GED)*DT_CHK*(-1.d0) >= &
-                               MASS_EL_EX)) then
+                     ! With stage_check, stage_mean_depth_check replaces this heuristic
+                     if (.not. stage_check .and. ((1.01d0*F_HAT*XLEN(GED)*DTDP >= MASS_EL_IN) &
+                         .or. (1.01d0*F_HAT*XLEN(GED)*DTDP*(-1.d0) >= &
+                               MASS_EL_EX))) then
 #if 1
                        print '(a,i6,a,es14.6,a,i9)', 'ERROR: Mass violation on proc ', MYPROC, &
                           '  t=', dg_time, '  local edge ', ged

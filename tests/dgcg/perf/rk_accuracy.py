@@ -5,7 +5,8 @@
 
 bowl: L2 error of zeta against Thacker's solution at wet nodes, worst over the
 output records (analyze.py's measure). shinnecock and beach_fric: difference
-from the forward Euler run at the base dt (label rk11_x1) at the final common
+from the forward Euler run at the base dt (run directory CASE_rk11_x1; symlink
+it if the reference has another label) at the final common
 output time, over nodes wet in both runs (max and RMS of zeta), plus the number
 of nodes whose wet/dry status differs. Prints one row per finished run, with
 wall time from results.tsv.
@@ -44,7 +45,7 @@ def bowl_err(run, x, y, dp, h0):
 
 rows = [line.rstrip("\n").split("\t") for line in open(os.path.join(out, "results.tsv"))]
 refs = {}
-print(f"{'case':12s} {'rk':4s} {'dt':>7s} {'wall_s':>8s} {'status':14s} {'err':>10s} {'rms':>10s} {'n_wd_diff':>9s}")
+print(f"{'case':12s} {'rk':4s} {'dt':>7s} {'wall_s':>8s} {'status':14s} {'err':>10s} {'rms':>10s} {'n_wd_diff':>9s}  label")
 for label, case, im, dt, rnday, nsteps, wall, ec, note, rk in sorted(
         rows, key=lambda r: (r[1], r[9], float(r[3]))):
     run = os.path.join(out, f"{case}_{label}")
@@ -68,4 +69,4 @@ for label, case, im, dt, rnday, nsteps, wall, ec, note, rk in sorted(
                 err = f"{max(d):10.3e}"
                 rms = f"{math.sqrt(sum(v * v for v in d) / len(d)):10.3e}"
     status = "ok" if ok else (note[:14] if note else f"exit {ec}")
-    print(f"{case:12s} {rk:4s} {float(dt):7.3f} {float(wall):8.2f} {status:14s} {err:>10s} {rms:>10s} {nwd:>9s}")
+    print(f"{case:12s} {rk:4s} {float(dt):7.3f} {float(wall):8.2f} {status:14s} {err:>10s} {rms:>10s} {nwd:>9s}  {label}")
