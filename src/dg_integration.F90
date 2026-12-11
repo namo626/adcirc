@@ -70,6 +70,25 @@ module dg_integration
    ! any scheme, and looser than the per-edge check also for forward Euler.
    logical :: stage_check = .false.
 
+   ! Interior-edge numerical flux (EXPERIMENT), ADCIRC_DG_FLUX=llf|llf_elem|upwind.
+   ! All are F_avg.n - 0.5*a*[zeta] with a different dissipation speed a:
+   !   llf (0, default): a = max over the in/ex states at each Gauss point of
+   !       |u.n| + c, c = sqrt(g H (NY**2 + (NX SFAC)**2)) (unchanged).
+   !   llf_elem (1): a = |u.n| + s_e max(c_K(in), c_K(ex)), with c_K = sqrt(g Hmax_K)
+   !       from the largest vertex depth of element K (computed once per stage) and
+   !       s_e = sqrt(max over the edge's Gauss points and sides of
+   !       NY**2 + (NX SFAC)**2). An upper bound of llf's a, one sqrt per element
+   !       instead of six per edge; on steep bathymetry the far vertex can make
+   !       it several times llf's a, which lowers the stable dt (shinnecock:
+   !       aborts at dt = 1.8 s, where llf runs).
+   !   upwind (2): a = |u.n|. Velocity is the continuous CG field, so for
+   !       nonlinear Cartesian runs this is the exact upwind flux (u.n) H_upwind
+   !       of the continuity equation (linear runs, NLEQ = 0: a = 0, central
+   !       flux). It drops the gravity-wave penalty on [zeta]: on shinnecock
+   !       the elevation becomes rough at grid scale.
+   ! Only the p = 1 interior-edge path; boundary edges always use llf.
+   integer :: flux_mode = 0
+
    ! Per-routine wall-clock timers, ADCIRC_DG_TIMERS=1. The totals are printed
    ! (rank 0) at the last time step NT. Section tm_dg is the whole DG step.
    logical :: timers_on = .false.
@@ -127,6 +146,7 @@ contains
          call prep_DG()
          call mass_check_init()
          block
+            use DG, only: fluxtype
             character(len=8) :: v
             integer :: st
             call get_environment_variable('ADCIRC_DG_JUMPALL', v, status=st)
@@ -192,6 +212,25 @@ contains
                   write (*, *) 'ERROR: ADCIRC_DG_ADVUPWIND must be off, ob or all, got ', trim(v)
                   stop
                end select
+            end if
+            call get_environment_variable('ADCIRC_DG_FLUX', v, status=st)
+            if (st == 0 .and. len_trim(v) > 0) then
+               select case (trim(v))
+               case ('llf')
+                  flux_mode = 0
+               case ('llf_elem')
+                  flux_mode = 1
+               case ('upwind')
+                  flux_mode = 2
+               case default
+                  write (*, *) 'ERROR: ADCIRC_DG_FLUX must be llf, llf_elem or upwind, got ', trim(v)
+                  stop
+               end select
+               if (flux_mode /= 0 .and. .not. (fluxtype == 2 .and. DOFH == 3 .and. NEGP(pa) == 3)) then
+                  write (*, *) 'ERROR: ADCIRC_DG_FLUX=', trim(v), ' needs p = 1 with the LLF flux'
+                  stop
+               end if
+               if (myproc == 0) write (*, '(2a)') ' DG: interior-edge flux ', trim(v)
             end if
             call get_environment_variable('ADCIRC_DG_OBNOADV', v, status=st)
             ob_noadv = (st == 0 .and. trim(v) == '1')
@@ -940,13 +979,17 @@ contains
             real(sz) :: z1i, z2i, z3i, z1e, z2e, z3e, u1, u2, u3, v1, v2, v3
             real(sz) :: JUMP, HT_IN, HT_EX, QX_IN, QY_IN, QX_EX, QY_EX, F1_NL
             real(sz) :: FX1_IN, FY1_IN, FX1_EX, FY1_EX, F1_AVG, UN, C_IN, C_EX, EIGMAX
-            integer :: M, NW
+            integer :: M, NW, J
             real(sz), allocatable, save :: fhat(:, :)
       !! Numerical flux F_hat.n at Gauss point gp of the m-th listed edge (pass 1)
             integer, allocatable, save :: wlist(:)
       !! Interior edges (index L into NIEDN) with at least one wet neighbour
             integer, allocatable, save :: eix(:, :)
       !! Static edge data in edge order L: EL_IN, EL_EX, LED_IN, LED_EX, N1, N2
+            real(sz), allocatable, save :: c_el(:), s_ed(:)
+      !! ADCIRC_DG_FLUX=llf_elem: per-element wave speed bound c_K (per stage) and
+      !! static per-edge geometric factor s_e (see flux_mode)
+            real(sz) :: cedge, hv, hvmax
             real(sz), allocatable, save :: edr(:, :)
       !! Static edge data in edge order L: NX, NY, HB_IN(gp 1:3), SFAC_IN(gp 1:3),
       !! SFAC_EX(gp 1:3, i.e. exterior points 3:1), XLEN, XLEN/AREAS(EL_IN),
@@ -973,6 +1016,31 @@ contains
                   edr(12, L) = XLEN(GED)
                   edr(13, L) = XLEN(GED)/AREAS(EL_IN)
                   edr(14, L) = XLEN(GED)/AREAS(EL_EX)
+               end do
+            end if
+            if (flux_mode == 1) then
+               if (.not. allocated(c_el)) then
+                  allocate (c_el(MNE), s_ed(NIEDS))
+                  do L = 1, NIEDS
+                     hvmax = 0.d0
+                     do I = 1, 3
+                        hvmax = max(hvmax, edr(2, L)**2 + (edr(1, L)*edr(5 + I, L))**2, &
+                                    edr(2, L)**2 + (edr(1, L)*edr(8 + I, L))**2)
+                     end do
+                     s_ed(L) = sqrt(hvmax)
+                  end do
+               end if
+               ! Largest depth over each element is at a vertex (depth is linear)
+               do J = 1, MNE
+                  hvmax = 0.d0
+                  do I = 1, 3
+                     hv = 0.d0
+                     do K = 1, 3
+                        hv = hv + PHI_CORNER(K, I, 1)*(ZE(K, J, IRK)*NLEQ + HB(K, J, 1))
+                     end do
+                     hvmax = max(hvmax, hv)
+                  end do
+                  c_el(J) = sqrt(G*hvmax)
                end do
             end if
 
@@ -1009,6 +1077,8 @@ contains
                   z1e = ZE(1, EL_EX, IRK); z2e = ZE(2, EL_EX, IRK); z3e = ZE(3, EL_EX, IRK)
                   u1 = U_modal(1, EL_IN); u2 = U_modal(2, EL_IN); u3 = U_modal(3, EL_IN)
                   v1 = V_modal(1, EL_IN); v2 = V_modal(2, EL_IN); v3 = V_modal(3, EL_IN)
+                  cedge = 0.d0
+                  if (flux_mode == 1) cedge = s_ed(L)*max(c_el(EL_IN), c_el(EL_EX))
                   ! Gauss point 1 (exterior point 3)
                   HB_IN = edr(3, L)
                   SFAC_IN = edr(6, L)
@@ -1040,10 +1110,14 @@ contains
                   FY1_EX = QY_EX*F1_NL
                   F1_AVG = 0.5d0*((FX1_IN + FX1_EX)*NX + (FY1_IN + FY1_EX)*NY)
                   UN = (U_EDGE*NX + V_EDGE*NY)*NLEQ
-                  C_IN = sqrt(G*HT_IN*(NY**2 + (NX*SFAC_IN)**2))
-                  C_EX = sqrt(G*HT_EX*(NY**2 + (NX*SFAC_EX)**2))
-                  EIGMAX = max(abs(UN + C_IN), abs(UN), abs(UN - C_IN), &
-                               abs(UN + C_EX), abs(UN), abs(UN - C_EX))
+                  if (flux_mode == 0) then
+                     C_IN = sqrt(G*HT_IN*(NY**2 + (NX*SFAC_IN)**2))
+                     C_EX = sqrt(G*HT_EX*(NY**2 + (NX*SFAC_EX)**2))
+                     EIGMAX = max(abs(UN + C_IN), abs(UN), abs(UN - C_IN), &
+                                  abs(UN + C_EX), abs(UN), abs(UN - C_EX))
+                  else
+                     EIGMAX = abs(UN) + cedge
+                  end if
                   fhat(1, M) = F1_AVG - 0.5d0*EIGMAX*(JUMP)
                   ! Gauss point 2 (exterior point 2)
                   HB_IN = edr(4, L)
@@ -1076,10 +1150,14 @@ contains
                   FY1_EX = QY_EX*F1_NL
                   F1_AVG = 0.5d0*((FX1_IN + FX1_EX)*NX + (FY1_IN + FY1_EX)*NY)
                   UN = (U_EDGE*NX + V_EDGE*NY)*NLEQ
-                  C_IN = sqrt(G*HT_IN*(NY**2 + (NX*SFAC_IN)**2))
-                  C_EX = sqrt(G*HT_EX*(NY**2 + (NX*SFAC_EX)**2))
-                  EIGMAX = max(abs(UN + C_IN), abs(UN), abs(UN - C_IN), &
-                               abs(UN + C_EX), abs(UN), abs(UN - C_EX))
+                  if (flux_mode == 0) then
+                     C_IN = sqrt(G*HT_IN*(NY**2 + (NX*SFAC_IN)**2))
+                     C_EX = sqrt(G*HT_EX*(NY**2 + (NX*SFAC_EX)**2))
+                     EIGMAX = max(abs(UN + C_IN), abs(UN), abs(UN - C_IN), &
+                                  abs(UN + C_EX), abs(UN), abs(UN - C_EX))
+                  else
+                     EIGMAX = abs(UN) + cedge
+                  end if
                   fhat(2, M) = F1_AVG - 0.5d0*EIGMAX*(JUMP)
                   ! Gauss point 3 (exterior point 1)
                   HB_IN = edr(5, L)
@@ -1112,10 +1190,14 @@ contains
                   FY1_EX = QY_EX*F1_NL
                   F1_AVG = 0.5d0*((FX1_IN + FX1_EX)*NX + (FY1_IN + FY1_EX)*NY)
                   UN = (U_EDGE*NX + V_EDGE*NY)*NLEQ
-                  C_IN = sqrt(G*HT_IN*(NY**2 + (NX*SFAC_IN)**2))
-                  C_EX = sqrt(G*HT_EX*(NY**2 + (NX*SFAC_EX)**2))
-                  EIGMAX = max(abs(UN + C_IN), abs(UN), abs(UN - C_IN), &
-                               abs(UN + C_EX), abs(UN), abs(UN - C_EX))
+                  if (flux_mode == 0) then
+                     C_IN = sqrt(G*HT_IN*(NY**2 + (NX*SFAC_IN)**2))
+                     C_EX = sqrt(G*HT_EX*(NY**2 + (NX*SFAC_EX)**2))
+                     EIGMAX = max(abs(UN + C_IN), abs(UN), abs(UN - C_IN), &
+                                  abs(UN + C_EX), abs(UN), abs(UN - C_EX))
+                  else
+                     EIGMAX = abs(UN) + cedge
+                  end if
                   fhat(3, M) = F1_AVG - 0.5d0*EIGMAX*(JUMP)
                end do
             else

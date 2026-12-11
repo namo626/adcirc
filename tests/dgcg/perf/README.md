@@ -214,3 +214,37 @@ subdomain size data still fits in L2/L3, so reordering would gain perhaps
 10–20% of edge time; for larger subdomains (fewer ranks) it is worth up to 2×.
 Reordering elements (and nodes) per subdomain in adcprep, or the global
 mesh before decomposition, is the remaining lever; it changes round-off.
+
+## Cheaper interior-edge fluxes (experiment)
+
+`ADCIRC_DG_FLUX=llf|llf_elem|upwind` (default `llf`, bitwise unchanged) picks
+the dissipation speed a in F̂ = F_avg·n − ½a[ζ] on interior edges (p = 1 path;
+boundary edges keep LLF). `llf`: max of |u·n ± c| over both states at each
+Gauss point (2 sqrt per point). `llf_elem`: |u·n| + s_e·max(c_K) with c_K from
+each element's largest vertex depth, once per stage (an upper bound of llf's
+a). `upwind`: a = |u·n|, the exact upwind flux for the continuity equation with
+the continuous CG velocity (central in linear runs). Roe (`fluxtype = 1`)
+costs more than LLF. `flux_cmp.sh` runs the cases with all three (mass check
+and timers on); `flux_summary.py` makes `flux_results.txt` (`flux_results.tsv`:
+raw rows, including the shinnecock dt probes).
+
+| case | measure | llf | llf_elem | upwind |
+|---|---|---|---|---|
+| bowl_dx50 (0.01 d) | edges / DG step (s) | 3.94 / 14.3 | 3.71 / 14.0 | 3.29 / 13.6 |
+| shinnecock (0.5 d, dt 1.5) | edges / DG step (s) | 32.4 / 87.0 | 28.2 / 83.0 | 26.7 / 83.5 |
+| shinnecock | difference from llf at 12 h, max / rms (m) | – | 0.063 / 0.006 | 0.45 / 0.027 |
+| shinnecock | 99th pct. element spread of nodal ζ (m) | 0.026 | 0.021 | 0.20 |
+| shinnecock | largest dt tried that runs | 1.8 | 1.6 (aborts at 1.8) | 2 (but rough) |
+| bowl (dt 2) | worst L2 against Thacker (m) | 4.61e-2 | 4.69e-2 | 4.41e-2 |
+| annulus | M2 ζ error rms / max (relative) | 0.043 / 0.085 | 0.043 / 0.085 | 0.105 / 0.271 |
+| beach_fric | difference from llf at 12 h, max (m) | – | 5.9e-4 | 7.4e-3 |
+| lake_at_rest | max abs ζ and u | ~1e-18 | ~1e-18 | 0 |
+
+Mass residuals stay at round-off for all three; rain_basin and
+rain_plane_stop are unchanged. Conclusions: the flux is not a big lever. Even
+dropping the wave speed entirely (upwind) saves 16–28% of edge time and
+4–17% of the DG step, and upwind loses the gravity-wave penalty on [ζ]:
+grid-scale noise on shinnecock and 2.4× the annulus M2 error. `llf_elem`
+keeps llf's accuracy but saves only 1–5% of the DG step, and its
+overestimated speed on steep bathymetry lowers the stable dt (shinnecock
+1.8 → 1.6 s), which costs more than it saves. LLF stays the default.
