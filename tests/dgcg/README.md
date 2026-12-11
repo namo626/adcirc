@@ -10,7 +10,7 @@ goal here.
 cmake --build build                      # from the repo root
 python3 tests/dgcg/gen_cases.py          # writes cases/{lake_at_rest,bowl,beach,beach_fric,annulus}
 tests/dgcg/run_case.sh lake_at_rest      # runs in tests/dgcg/runs/lake_at_rest
-ADCIRC_DG_JUMPALL=1 tests/dgcg/run_case.sh lake_at_rest    # old jump-term behaviour, see below
+DG_CONTROL="traceNode=120, traceStart=3600" tests/dgcg/run_case.sh beach_fric   # extra &dgControl options
 python3 tests/dgcg/analyze.py tests/dgcg/runs/bowl          # re-analyze a run
 tests/dgcg/run_case_mpi.sh 4 bowl        # adcprep + padcirc on 4 ranks, in runs/bowl_np4
 python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4   # serial vs parallel
@@ -131,13 +131,20 @@ trusted network. It never writes files or starts processes. If another machine
 can't connect, open the port in the firewall:
 `sudo ufw allow from 192.168.8.0/24 to any port 8000 proto tcp`.
 
-## Diagnostics
+## Options: the `&dgControl` namelist
 
-The following environment variables are read at the first time step
-(`dg_integration.F90`):
+Run-time options go in an optional `&dgControl` namelist in fort.15
+(`src/dg_control.F90`). adcprep copies it into each subdomain fort.15.
+`run_case.sh` and `run_case_mpi.sh` append
+`&dgControl massCheck=.true. /` to the run's fort.15 unless the case already
+has one; `DG_CONTROL="..."` adds options to that line.
 
-- `ADCIRC_DG_MASSCHECK=1` writes `dg_mass_balance.txt`, one row per step. It
-  needs `NRK=1`. Under MPI, rank 0 writes it: `r_K` is evaluated for
+```
+&dgControl massCheck=.true., traceNode=120, traceStart=3600.0, limNoFlatTol=0.1 /
+```
+
+- `massCheck` (default `.false.`) writes `dg_mass_balance.txt`, one row per
+  step. It needs `NRK=1`. Under MPI, rank 0 writes it: `r_K` is evaluated for
   the elements each rank owns (`RESELEM`, from DG.18), and the totals are
   reduced across ranks, so the file has the same meaning as in serial.
   - Local residual per element:
@@ -152,57 +159,34 @@ The following environment variables are read at the first time step
     global balance.
   - Columns: `it time V dV cum_inflow global_err rel_global_err max|r_K|/A_K sum|r_K| n_wet cum_rain`.
     `dV` and `cum_rain` are printed to 6 digits; use `V` for precise checks.
-- `ADCIRC_DG_JUMPALL=1` restores the original eq. (4) jump term, summed over
-  every interior edge. By default, edges with a dry neighbour are skipped
-  (this used to be the opt-in `ADCIRC_DG_JUMPSKIP=1`). Momentum is assembled
-  over wet elements only, and `TotalArea` is the wet area, so the consistent
-  weak form keeps only the jumps on edges inside the wet region. With the old
-  edge set, jump forcing from dry elements is divided by the wet area alone,
-  which drives the front instability.
-- `ADCIRC_DG_AREACHECK=1` writes `dg_area_check.txt` (serial only), one row per
-  step. Columns: `it time n_undivided n_mismatch max|u| node TotalArea(node)
-  wetArea(node) nodecode(node) n_wet_elem n_elem`. `n_mismatch` counts the
-  nodes whose wet area changed during the step's DG update. `max|u|` is taken
-  from the previous momentum solve.
-- `ADCIRC_DG_OCEANP=exact|dg|bjump` (**experimental**) sets how the momentum
-  pressure gradient treats elevation-specified boundary nodes (`ocean_p_mode`
-  in `dg.F90`):
-  - `exact` (default, the original): the element gradient uses the specified
-    elevation at boundary vertices.
-  - `dg`: DG vertex values with no boundary term. This is inconsistent; see
-    the annulus results below.
-  - `bjump`: DG vertex values plus a boundary jump −g⟨ζ_h − ζ_bc, w·n⟩ on
-    ocean edges, i.e. eq. (4) with ζ_bc as the exterior trace.
-- `ADCIRC_DG_OCEANCHECK=1` writes `dg_ocean_check.txt` (serial). Each row gives
-  the max and rms of |ζ_DG − ζ_bc| over ocean-edge vertices of wet elements at
-  t^{n+1}, and where the max is.
-- `ADCIRC_DG_OBNOADV=1` (**experimental**) drops momentum advection in elements
-  that touch an elevation-specified boundary node.
-- `ADCIRC_DG_ADVUPWIND=off|ob|all` upwinds momentum advection at
-  elevation-specified boundary nodes (`ob`, **default**) or at every node
-  (`all`, experimental); `off` restores the central term everywhere. At such a
-  node i the central lumped term (area average of (ū·∇u)_K) is replaced by the
-  average of (u_i·∇u)_K weighted by A_K·max(0, −cos(u_i, x_cK − x_i)), so only
-  upstream elements count; with none (inflow) advection is zero. See "Open-
-  boundary upwinding" below.
-
-- `ADCIRC_DG_FRONTNOADV=1` (**experimental**, not recommended) drops momentum
-  advection in front elements, i.e. elements with a node that also belongs to
-  a dry element.
-- `ADCIRC_DG_LIMSKIPFRONT=1` (**experimental**): the slope limiter leaves
-  front elements (elements with a node that also belongs to a dry element)
-  unlimited.
-- `ADCIRC_DG_LIMNOFLAT=tol` (default 0.1; `tol <= 0` turns it off). In front
+- `traceNode=N` (default 0, off) prints to stdout, every step, the advection,
+  pressure and jump contributions to node N's momentum update, its velocity,
+  and the depths and wet flags of its elements (lines starting with `TRACE`).
+  N is a full-domain node number; under MPI only its resident rank prints.
+- `traceStart=t` (model seconds, default: from the start) delays tracing.
+- `limNoFlatTol=tol` (default 0.1; `tol <= 0` turns it off). In front
   elements (a vertex belongs to both wet and dry elements, from the current
   `NOFF`), if limiting would cut the max vertex deviation below `tol` times the
   unlimited one, the element keeps its unlimited slope.
-  `ADCIRC_DG_LIMNOFLAT_KEEP=0` instead keeps `tol` times the unlimited slope (a
-  floor); this was tested and does not fix the spikes.
-- `ADCIRC_DG_LIMWETONLY=1` (**experimental**, not recommended): the limiter's
-  vertex bounds use only wet neighbour elements.
-- `ADCIRC_DG_TRACENODE=N` prints to stdout, every step, the advection,
-  pressure and jump contributions to node N's momentum update, its velocity,
-  and the depths and wet flags of its elements (lines starting with `TRACE`).
+
+### Former switches
+
+Before December 2026 the options above, and a set of experiments, were
+`ADCIRC_DG_*` environment variables. The experiments were removed and their
+default behaviour is now fixed:
+
+| Former switch | Fixed behaviour |
+|---|---|
+| `ADCIRC_DG_JUMPALL` | eq. (4) jump terms skip edges with a dry neighbour. Momentum is assembled over wet elements only and `TotalArea` is the wet area, so the consistent weak form keeps only jumps inside the wet region; summing over all edges drove the lake-at-rest front instability. |
+| `ADCIRC_DG_ADVUPWIND` | `ob`: upwinded advection at elevation-specified boundary nodes (see "Open-boundary upwinding"). `off` (central) destabilized the beach case; `all` was too diffusive. |
+| `ADCIRC_DG_OCEANP` | `exact`: the pressure gradient uses the specified elevation at ocean-boundary vertices. |
+| `ADCIRC_DG_LIMNOFLAT_KEEP` | front elements keep their full unlimited slope (keeping `tol` times it did not fix the spikes). |
+| `ADCIRC_DG_NATURALLAND` | IBTYPE 20/21 are imposed as 0/1 under `DG_CONT`. |
+| `ADCIRC_DG_OBNOADV`, `ADCIRC_DG_FRONTNOADV`, `ADCIRC_DG_LIMSKIPFRONT`, `ADCIRC_DG_LIMWETONLY` | removed (off). |
+| `ADCIRC_DG_AREACHECK`, `ADCIRC_DG_OCEANCHECK` | removed diagnostics. |
+
+The results sections below that mention these switches record experiments
+run before they were removed (up to commit `76cb782`).
 
 Always on: if any element's elevation modes become NaN after the positive-depth
 operator, the flux update or the limiter, the run stops and reports the step,
@@ -246,8 +230,12 @@ were fixed to get there:
 With the front limiter fix in place, the frictionless beach failed at the open
 boundary (node 214, x = 0) at 22.4 h. The lumped central advection term at an
 open-boundary node only sees elements on the interior side, and at inflow it
-extrapolates interior gradients outward. `ADCIRC_DG_ADVUPWIND` replaces it
-with a one-sided upstream estimate (first order, consistent; see Diagnostics).
+extrapolates interior gradients outward. Upwinding (the former
+`ADCIRC_DG_ADVUPWIND` switch) replaces it with a one-sided upstream estimate
+(first order, consistent). At such a node i the central lumped term (area
+average of (ū·∇u)_K) is replaced by the average of (u_i·∇u)_K weighted by
+A_K·max(0, −cos(u_i, x_cK − x_i)), so only upstream elements count; with none
+(inflow) advection is zero.
 
 | Case | off | `ob` (default) | `all` |
 |---|---|---|---|
@@ -261,8 +249,8 @@ with a one-sided upstream estimate (first order, consistent; see Diagnostics).
 
 Mass is conserved to round-off in all of these. `all` damps the shoreline
 velocities but roughly doubles the bowl elevation error and slows wetting
-(first-order upwind diffusion), so `ob` is the useful setting and is now the
-default (`ADCIRC_DG_ADVUPWIND=off` restores the central term). The upstream
+(first-order upwind diffusion), so `ob` is the useful setting and is now fixed
+(the switch was removed). The upstream
 direction is measured in true distances (X/Y offsets divided by the CPP scale
 factors used for the gradients) but is not adjusted for periodic boundaries or
 condensed nodes.
@@ -362,7 +350,7 @@ bypassed `computeWettingAndDrying`, so they kept their start-up values:
 - A node that had since dried kept its larger start-up area. That
   artificially damped the front instability that the dry-edge jump skip cures.
 
-Second, jump terms on edges with a dry neighbour are skipped by default (see
+Second, jump terms on edges with a dry neighbour are skipped (see the former
 `ADCIRC_DG_JUMPALL` above). Subgrid runs with `DG_CONT` now abort at the first
 step, because `computeWettingAndDrying` would overwrite `NOFF` and the areas.
 

@@ -177,8 +177,7 @@ C*******************************************************************************
 
       SUBROUTINE Mom_Eqs_New_NC(it)
       use DG, only : ze, modal_to_nodal, ze_nodal, jumpX, jumpY,
-     &               ocean_p_mode, ob_noadv, trace_node,
-     &               front_noadv, front_node, adv_upwind
+     &               trace_node
       USE GLOBAL, ONLY : UU2, VV2, QX2, QY2, ALPHAL, CBaroclinic, C3D, IDEN,
      &  CME_AreaInt_Corr, CME_AreaInt_Orig, CME_LS_IBPQ, CME_LS_IBPSQ,
      &  CME_LS_IBPSV, CSmag_Eh, Smag_Comp_Flag, CTIP, DT, CME_LS_IBPV,
@@ -327,7 +326,7 @@ C     WJP: initialize baroclinic pressure gradients to zero
 
       TRADVX=0.D0; TRADVY=0.D0; TRPX=0.D0; TRPY=0.D0
       TRUPX=0.D0; TRUPY=0.D0
-      IF (DG_CONT.AND.adv_upwind.GT.0) THEN
+      IF (DG_CONT) THEN
          IF (.NOT.ALLOCATED(UPWX)) THEN
             ALLOCATE(UPWX(NP), UPWY(NP), UPWW(NP), OBNODE(NP))
             OBNODE = .FALSE.
@@ -447,7 +446,8 @@ C...  Compute element averaged quantities
             BTP1N3=ze_nodal(3,IE,1)
             BTP2N3=ze_nodal(3,IE,2)
 
-            if (ocean_p_mode == 0) then
+C...        Elevation-specified boundary nodes use the specified elevation
+C...        (computeOceanPressure overwrites ETA2 there), not the DG value
             if (any(nbd == nm1)) then
                btp1n1 = eta1(nm1)
                btp2n1 = eta2(nm1)
@@ -459,7 +459,6 @@ C...  Compute element averaged quantities
             if (any(nbd == nm3)) then
                btp1n3 = eta1(nm3)
                btp2n3 = eta2(nm3)
-            endif
             endif
 
             H1N1=ze_nodal(1,IE,1) + dp(nm1)
@@ -668,29 +667,24 @@ C...  Compute the lateral viscous terms for the element (symmetric velocity form
             LSYYN3=EVMH1N3*DV1DY
          ENDIF
 
-C...  EXPERIMENT (ADCIRC_DG_OBNOADV=1): no advection in elements touching
-C...  an elevation-specified boundary node
          ADVFAC = IFNLCT
-         IF (DG_CONT.AND.ob_noadv) THEN
-            IF (ANY(NBD == NM1).OR.ANY(NBD == NM2).OR.ANY(NBD == NM3))
-     &         ADVFAC = 0.D0
-         ENDIF
-C...  EXPERIMENT (ADCIRC_DG_FRONTNOADV=1): no advection in front elements
-         IF (DG_CONT.AND.front_noadv) THEN
-            IF (front_node(NM1).OR.front_node(NM2).OR.front_node(NM3))
-     &         ADVFAC = 0.D0
-         ENDIF
-C...  EXPERIMENT (ADCIRC_DG_ADVUPWIND=ob|all): at upwinded nodes drop the
-C...  central term and accumulate (u_i.grad u)_K weighted by upstreamness
+C...  DG continuity: upwinded advection at elevation-specified boundary
+C...  nodes. Central advection there destabilizes open boundaries. At such
+C...  a node i the central lumped term, the area average of
+C...  (u_avg.grad u)_K over the elements around i, is replaced by an
+C...  average of (u_i.grad u)_K weighted by A_K max(0, -cos(u_i, x_cK-x_i)),
+C...  so only elements upstream of i contribute. With no upstream element
+C...  (inflow) advection is zero, i.e. the exterior state equals the
+C...  boundary state. The upstream direction uses true distances (CPP
+C...  scale factors) but is not adjusted for periodic boundaries or
+C...  condensed nodes.
          ADVF(:) = ADVFAC
-C...  Elements with ADVFAC=0 still count in the weights (zero contribution),
-C...  as they count in TotalArea for the central term
-         IF (DG_CONT.AND.adv_upwind.GT.0.AND.NCEle.NE.0) THEN
+         IF (DG_CONT.AND.NCEle.NE.0) THEN
             XCE = THIRD*(X(NM1)+X(NM2)+X(NM3))
             YCE = THIRD*(Y(NM1)+Y(NM2)+Y(NM3))
             DO K=1,3
                NMK = NM(IE,K)
-               IF (adv_upwind.EQ.1.AND..NOT.OBNODE(NMK)) CYCLE
+               IF (.NOT.OBNODE(NMK)) CYCLE
                ADVF(K) = 0.D0
                UK = UU1(NMK)
                VK = VV1(NMK)
@@ -898,22 +892,21 @@ C      DispY=0.D0
          if (DG_CONT) then
             mom_lv_x(i) = mom_lv_x(i) + 3.d0*dt*g*jumpX(i)
             mom_lv_y(i) = mom_lv_y(i) + 3.d0*dt*g*jumpY(i)
-C...        Upwinded advection (ADCIRC_DG_ADVUPWIND), scaled by the divisor
-C...        applied below (TotalArea, or MJU for CME_AreaInt_Orig)
-            if (adv_upwind.gt.0) then
-               if (UPWW(i).gt.0.d0) then
-                  TRTA = TotalArea(i)
-                  IF (CME_AreaInt_Orig) TRTA = MJU(i)
-                  mom_lv_x(i) = mom_lv_x(i) - dt*TRTA*UPWX(i)/UPWW(i)
-                  mom_lv_y(i) = mom_lv_y(i) - dt*TRTA*UPWY(i)/UPWW(i)
-                  IF (I.EQ.trace_node) THEN
-                     TRUPX = -dt*UPWX(i)/UPWW(i)
-                     TRUPY = -dt*UPWY(i)/UPWW(i)
-                  ENDIF
-               endif
+C...        Upwinded advection at elevation-specified boundary nodes,
+C...        scaled by the divisor applied below (TotalArea, or MJU for
+C...        CME_AreaInt_Orig)
+            if (UPWW(i).gt.0.d0) then
+               TRTA = TotalArea(i)
+               IF (CME_AreaInt_Orig) TRTA = MJU(i)
+               mom_lv_x(i) = mom_lv_x(i) - dt*TRTA*UPWX(i)/UPWW(i)
+               mom_lv_y(i) = mom_lv_y(i) - dt*TRTA*UPWY(i)/UPWW(i)
+               IF (I.EQ.trace_node) THEN
+                  TRUPX = -dt*UPWX(i)/UPWW(i)
+                  TRUPY = -dt*UPWY(i)/UPWW(i)
+               ENDIF
             endif
          endif
-         IF (I.EQ.trace_node.AND.adv_upwind.GT.0) THEN
+         IF (I.EQ.trace_node.AND.DG_CONT) THEN
             WRITE(*,'(A,2ES12.4)') ' TRACE   dU upwind adv       ',
      &        TRUPX, TRUPY
          ENDIF

@@ -9,7 +9,7 @@ and shows, refreshing while a run is in progress:
 
   * status: running / finished / aborted / stopped, progress and ETA (from
     log.txt and the running adcirc process), and the tail of log.txt;
-  * mass balance plots from dg_mass_balance.txt (ADCIRC_DG_MASSCHECK=1);
+  * mass balance plots from dg_mass_balance.txt (&dgControl massCheck=.true.);
   * mesh plots of elevation, speed, total depth, bathymetry, and for the
     parabolic bowl the error against Thacker's solution, for each fort.63 /
     fort.64 snapshot, with drag-to-zoom.
@@ -352,7 +352,7 @@ def plot_mass(run, width=9.0):
     fig = Figure(figsize=(width, 7.0), dpi=100, layout="constrained")
     axs = fig.subplots(3, 1, sharex=True)
     if m is None or len(m) == 0:
-        axs[0].text(0.5, 0.5, "no dg_mass_balance.txt yet\n(run with ADCIRC_DG_MASSCHECK=1)",
+        axs[0].text(0.5, 0.5, "no dg_mass_balance.txt yet\n(run with &dgControl massCheck=.true.)",
                     ha="center", va="center", transform=axs[0].transAxes)
         return _png(fig)
     t = m[:, 1] / 3600.0

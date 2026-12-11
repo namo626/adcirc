@@ -156,6 +156,8 @@ Casey 251212: Adding time control.
       USE OWIWIND,ONLY: nPowellSearchDomains
       USE dg_precipitation, only: read_rain_control, found_rain_nml,
      &   const_rain_rate, rain_momentum, rain_stop
+      USE dg_control, only: read_dg_control, found_dg_control_nml,
+     &   dg_mass_check, dg_trace_node, dg_trace_start, dg_lim_noflat_tol
       USE MOD_WETDRY, ONLY : noffActive, velmin
       USE ITPACKV
       USE GWCE, ONLY : a00, b00, c00, convcr, isldia, itmax,
@@ -710,6 +712,15 @@ C.... DMW
      &   "dgRainControl found=",found_rain_nml,
      &   " constant rain rate (m/s)=",const_rain_rate,
      &   " rainMomentum=",rain_momentum," rainStop (s)=",rain_stop
+      call logMessage(ECHO,trim(scratchMessage))
+
+!     DG options: optional &dgControl namelist (dg_control module)
+      call read_dg_control(15)
+      write(scratchMessage,'(a,l1,a,l1,a,i0,a,es13.5e3,a,es12.5)')
+     &   "dgControl found=",found_dg_control_nml,
+     &   " massCheck=",dg_mass_check," traceNode=",dg_trace_node,
+     &   " traceStart (s)=",dg_trace_start,
+     &   " limNoFlatTol=",dg_lim_noflat_tol
       call logMessage(ECHO,trim(scratchMessage))
 
 c...  tcm v52.30.01 Addtions for Using Smagorinsky Namelist Options
@@ -2631,8 +2642,8 @@ C...  2DDI non-conservative momentum equations.
      &                  "(fourth IM digit 1, positive DTDP).")
       ENDIF
 C...  The NOLICA=2 streamline term in Mom_Eqs_New_NC ignores the DG
-C...  advection switches (ADCIRC_DG_ADVUPWIND, OBNOADV, FRONTNOADV), so
-C...  it is not supported with DG continuity.
+C...  upwinded advection at elevation-specified boundary nodes, so it is
+C...  not supported with DG continuity.
       IF ((NOLICA.EQ.2).AND.DG_CONT) THEN
          CALL terminate(exit_code=ADCIRC_EXIT_FAILURE,
      &                  message="NOLICA = 2 is not supported with DG "//

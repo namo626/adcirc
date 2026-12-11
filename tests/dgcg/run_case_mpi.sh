@@ -5,8 +5,8 @@
 #
 # NP is the number of MPI ranks. CASE is as for run_case.sh. RUNDIR defaults
 # to tests/dgcg/runs/<case name>_np<NP> and is recreated. The mass-balance
-# diagnostic is on (ADCIRC_DG_MASSCHECK=1). Extra environment variables pass
-# through. Binaries default to build/{adcprep,padcirc}; override with
+# diagnostic is on (&dgControl massCheck, as in run_case.sh; DG_CONTROL adds
+# options). Binaries default to build/{adcprep,padcirc}; override with
 # ADCPREP=... and PADCIRC=...; MPIRUN defaults to mpirun.
 set -euo pipefail
 
@@ -29,6 +29,13 @@ read -ra mpirun <<< "${MPIRUN:-mpirun}"  # may include options, e.g. "mpirun --o
 rm -rf "$run_dir"
 mkdir -p "$run_dir"
 cp "$case_dir"/fort.1[345] "$run_dir"/ 2>/dev/null || true
+# Options go in the &dgControl namelist: unless the case's fort.15 has its
+# own, append one with the mass-balance check on, plus any options in
+# DG_CONTROL (e.g. DG_CONTROL="traceNode=120, traceStart=3600").
+if ! grep -qi '^ *&dgControl' "$run_dir/fort.15"; then
+  [[ -z "$(tail -c1 "$run_dir/fort.15")" ]] || echo >> "$run_dir/fort.15"
+  echo "&dgControl massCheck=.true.${DG_CONTROL:+, $DG_CONTROL} /" >> "$run_dir/fort.15"
+fi
 
 echo "running $name on $np ranks in $run_dir"
 start=$(date +%s)
@@ -37,7 +44,7 @@ set +e
   cd "$run_dir" &&
   "$adcprep" --np "$np" --partmesh > adcprep.log 2>&1 &&
   "$adcprep" --np "$np" --prepall >> adcprep.log 2>&1 &&
-  ADCIRC_DG_MASSCHECK=1 "${mpirun[@]}" -np "$np" "$padcirc" > log.txt 2>&1
+  "${mpirun[@]}" -np "$np" "$padcirc" > log.txt 2>&1
 )
 status=$?
 set -e

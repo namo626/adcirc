@@ -146,40 +146,40 @@ python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4
 
 - `tests/dgcg/monitor.py` (run with `~/venvs/adcirc/bin/python`) is a read-only
   web page on port 8000 for watching runs from the LAN.
-- `ADCIRC_DG_MASSCHECK=1` writes `dg_mass_balance.txt`, a per-step
+- Run-time options are in the optional fort.15 namelist
+  `&dgControl massCheck=, traceNode=, traceStart=, limNoFlatTol= /`
+  (`src/dg_control.F90`; adcprep passes it through). The test scripts append
+  `massCheck=.true.` plus anything in `DG_CONTROL="..."`. The former
+  `ADCIRC_DG_*` environment variables are gone; the README lists what each
+  one is now fixed to.
+- `massCheck=.true.` writes `dg_mass_balance.txt`, a per-step
   local/global mass residual (NRK=1 only; under MPI it sums over owned
   elements and rank 0 writes it). Residuals should stay at round-off.
 - Parallel results should match serial bitwise or to round-off. Each DG element
   has exactly one computing rank (adcprep `decomp.F` STEP 9-DG-1/9-DG-3; DG.18
   `RESIDENT_EL` in `prep.F`); other ranks hold received copies.
-- `ADCIRC_DG_AREACHECK=1` writes `dg_area_check.txt`, which logs per-step changes in the
-  lumped momentum areas (serial).
 - By default, `jump_EDGE_HYDRO` skips pressure-jump terms on edges with a dry
   neighbour. This is consistent with momentum being assembled over wet elements
-  only, and it fixes the lake-at-rest instability. `ADCIRC_DG_JUMPALL=1`
-  restores the original all-edge behaviour.
+  only, and it fixes the lake-at-rest instability.
 - The explicit DG step needs a Courant number of about 1/3 or less on the
   smallest element. Time steps from ADCIRC/GWCE fort.15 files are usually far
   too large.
-- `ADCIRC_DG_OCEANP=exact|dg|bjump` and `ADCIRC_DG_OBNOADV=1` are experimental
-  ocean-boundary options, and `ADCIRC_DG_OCEANCHECK=1` logs the DG-vs-specified
-  boundary mismatch. See the README. Advection at open-boundary nodes is what
-  destabilizes the beach case. By default (`ADCIRC_DG_ADVUPWIND=ob`) momentum
-  advection at open-boundary nodes is upwinded, and zero at inflow, which
-  fixes it. `off` restores the central term; `all` upwinds every node but is
-  too diffusive.
-- `ADCIRC_DG_TRACENODE=N` prints per-step momentum terms for one node. It is
+- Advection at open-boundary nodes is what destabilized the beach case.
+  Momentum advection at elevation-specified boundary nodes is upwinded, and
+  zero at inflow, which fixes it (central was unstable; upwinding every node
+  was too diffusive).
+- `traceNode=N` prints per-step momentum terms for one node. It is
   the quickest way to diagnose a local velocity blow-up. Under MPI, N is the
   full-domain node number and only its resident rank prints.
-  `ADCIRC_DG_TRACESTART=t` (model seconds) delays tracing, because a trace
+  `traceStart=t` (model seconds) delays tracing, because a trace
   from step 1 of a long run is gigabytes. Besides the pressure, jump and
   advection increments, it prints `H1`/`H2`, the friction coefficient and the
   wind increment.
 - Slope limiter: front elements (a vertex belongs to both wet and dry elements)
   that the limiter would nearly flatten keep their unlimited slope
-  (`lim_noflat_tol` in `dg.F90`, default 0.1). Flattening them removes the
+  (`limNoFlatTol`, default 0.1). Flattening them removes the
   pressure gradient and lets advection run away at draining nodes.
-  `ADCIRC_DG_LIMNOFLAT=-1` restores the original limiter.
+  `limNoFlatTol=-1` restores the original limiter.
 - Frictionless wet/dry runs are a stress test: the front-spike and
   open-boundary instabilities disappear with quadratic friction (`beach_fric`).
 - Linear DG continuity follows `NOLIFA=0`, not `NOLICAT` (the DG-SWEM
@@ -194,7 +194,7 @@ python3 tests/dgcg/compare_runs.py tests/dgcg/runs/bowl tests/dgcg/runs/bowl_np4
   flow into walls at nodes whose edges are all land edges until it blew up
   (`tests/dgcg/cases/islands`). `initializeBoundaries` (`src/mesh.F`) now maps
   20→0 and 21→1 in `LBCODEI` under `DG_CONT`, including the no-slip rule at sharp
-  corners. `ADCIRC_DG_NATURALLAND=1` restores the natural condition. A land
+  corners. A land
   segment listed twice, as in the original islands mesh, makes the essential
   condition rotate the same node twice and blows up at the first step.
 - Nodal depth floor: `WRITE_RESULTS` floors nodal `ETA2` at `H0 - DP`. Next to

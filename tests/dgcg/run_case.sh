@@ -6,8 +6,8 @@
 #
 # CASE is a directory name under tests/dgcg/cases (e.g. bowl, lake_at_rest)
 # or a path to a directory with fort.14/fort.15[/fort.13]. RUNDIR defaults to
-# tests/dgcg/runs/<case name> and is recreated. Extra environment variables
-# (e.g. ADCIRC_DG_JUMPALL=1) pass through. ADCIRC defaults to build/adcirc;
+# tests/dgcg/runs/<case name> and is recreated. Extra &dgControl options can
+# be given in DG_CONTROL (see below). ADCIRC defaults to build/adcirc;
 # override with ADCIRC=/path/to/adcirc.
 set -euo pipefail
 
@@ -27,11 +27,18 @@ adcirc="${ADCIRC:-$repo/build/adcirc}"
 rm -rf "$run_dir"
 mkdir -p "$run_dir"
 cp "$case_dir"/fort.1[345] "$run_dir"/ 2>/dev/null || true
+# Options go in the &dgControl namelist: unless the case's fort.15 has its
+# own, append one with the mass-balance check on, plus any options in
+# DG_CONTROL (e.g. DG_CONTROL="traceNode=120, traceStart=3600").
+if ! grep -qi '^ *&dgControl' "$run_dir/fort.15"; then
+  [[ -z "$(tail -c1 "$run_dir/fort.15")" ]] || echo >> "$run_dir/fort.15"
+  echo "&dgControl massCheck=.true.${DG_CONTROL:+, $DG_CONTROL} /" >> "$run_dir/fort.15"
+fi
 
 echo "running $name in $run_dir"
 start=$(date +%s)
 set +e
-(cd "$run_dir" && ADCIRC_DG_MASSCHECK=1 "$adcirc" > log.txt 2>&1)
+(cd "$run_dir" && "$adcirc" > log.txt 2>&1)
 status=$?
 set -e
 echo "adcirc exit status $status, $(( $(date +%s) - start )) s"

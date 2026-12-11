@@ -117,6 +117,7 @@ set(PADCSWAN1_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/harmonic_analysis.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/wind/vortex.F
     ${CMAKE_CURRENT_SOURCE_DIR}/src/wind.F
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/dg_control.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/dg_precipitation.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/nws08.F90
     ${CMAKE_CURRENT_SOURCE_DIR}/src/hashtable.F90

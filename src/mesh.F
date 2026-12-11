@@ -1810,9 +1810,6 @@
       logical :: calctheta    ! .true. if theta is to be calculated at a flux boundary node
       real(8) :: ZNGFicNodeDist,ZNGFicNodeDistTemp
       logical :: ibtype52 = .false.
-      logical :: LandEssential ! DG_CONT: impose IBTYPE 20/21 as 0/1
-      character(len=8) :: envVal
-      integer :: envStat
       real(8) :: delx,dely
       real(8) :: slamrI, slamrK, slamrJ, sfearI, sfearJ, sfearK
 
@@ -1821,10 +1818,7 @@
       !
       ! initialization
       write(exeTerm9973,9973)
-      call get_environment_variable('ADCIRC_DG_NATURALLAND', envVal,
-     &                              status=envStat)
-      LandEssential = .not.((envStat.eq.0).and.(trim(envVal).eq.'1'))
-      IF (DG_CONT.AND.LandEssential) THEN
+      IF (DG_CONT) THEN
          call logMessage(ECHO,'DG_CONT: land boundaries with IBTYPE '//
      &      '20/21 impose zero normal velocity as IBTYPE 0/1.')
       ENDIF
@@ -2437,9 +2431,8 @@
                ! rely on the GWCE to impose zero normal flow weakly. With DG_CONT
                ! there is no GWCE and the DG land edges carry zero flux, so impose
                ! zero normal velocity in momentum as for IBTYPE 0 and 1 (including
-               ! no-slip at sharp corners below). ADCIRC_DG_NATURALLAND=1 keeps
-               ! the natural condition.
-               IF (DG_CONT.AND.LandEssential) THEN
+               ! no-slip at sharp corners below).
+               IF (DG_CONT) THEN
                   IF(IBTYPE(K).EQ.20) LBCODEI(JGW)=0
                   IF(IBTYPE(K).EQ.21) LBCODEI(JGW)=1
                ENDIF

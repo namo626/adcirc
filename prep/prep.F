@@ -1794,6 +1794,7 @@ C---------------------------------------------------------------------------C
       use subprep, only : subdomainOn, found_sm_nml ! NCSU Subdomain Modeling
       use nodalattributes, only : outputTau0
       use dg_precipitation, only : write_rain_control
+      use dg_control, only : write_dg_control
       IMPLICIT NONE
       integer(8) :: nbytes = 0
       INTEGER I,J,K,M,JG,JP,KK, ios_stations
@@ -2311,6 +2312,7 @@ Casey 251212: Adding time control.
 
 
          call write_rain_control(15)
+         call write_dg_control(15)
 
          IF( found_InterpInset_Namelist ) then 
             WRITE(15,*) "!---Begin InterpInset Namelist-----!"

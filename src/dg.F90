@@ -18,55 +18,12 @@ MODULE DG
    public :: psi2, psi3, psi1, etiminc_dg
    public :: edgeq, nfeds, qtratio
    public :: nfedn, fluxtype, jumpX, jumpY
-   public :: ocean_p_mode, ob_noadv, trace_node, front_noadv, front_node
-   public :: lim_skip_front, lim_wet_only, lim_noflat_tol, lim_noflat_keep
-   public :: adv_upwind
+   public :: trace_node
 
-   ! EXPERIMENT (ADCIRC_DG_OCEANP): how the momentum pressure gradient treats
-   ! elevation-specified (ocean) boundary nodes.
-   !   0 'exact': element gradient uses the specified elevation at boundary vertices (original)
-   !   1 'dg':    element gradient uses the DG vertex values; no boundary term
-   !   2 'bjump': DG vertex values plus a boundary jump term -g <zeta_h - zeta_bc, w.n>
-   !              on ocean edges, the boundary analogue of eq. (4)
-   integer :: ocean_p_mode = 0
-   ! EXPERIMENT (ADCIRC_DG_OBNOADV=1): drop momentum advection in elements that
-   ! touch an elevation-specified boundary node.
-   logical :: ob_noadv = .false.
-   ! DIAGNOSTIC (ADCIRC_DG_TRACENODE=N): print momentum terms and adjacent element
-   ! depths for node N every step (serial).
+   ! Local number of the node whose momentum terms are printed this step
+   ! (0 = none). Set each step by DG_HYDRO_TIMESTEP from the &dgControl
+   ! traceNode/traceStart options (dg_control module).
    integer :: trace_node = 0
-   ! EXPERIMENT (ADCIRC_DG_FRONTNOADV=1): drop momentum advection in elements with a
-   ! front node, i.e. a node that also belongs to a dry element. front_node is
-   ! set every step by momentum_area (dg_integration.F90).
-   logical :: front_noadv = .false.
-   logical, allocatable :: front_node(:)
-   ! EXPERIMENT: slope limiter in partially wet regions.
-   !   ADCIRC_DG_LIMSKIPFRONT=1: do not limit elements that have a front node
-   !   (front flag computed in SLOPELIMITER from the current NOFF).
-   !   ADCIRC_DG_LIMWETONLY=1: vertex bounds from wet neighbour elements only.
-   logical :: lim_skip_front = .false., lim_wet_only = .false.
-   ! Slope floor for front elements (a vertex is a node that belongs to both wet and
-   ! dry elements, from the current NOFF): if limiting would cut the max vertex
-   ! deviation below lim_noflat_tol times its unlimited value, the element keeps
-   ! lim_noflat_tol times its unlimited slope instead. A flattened front element
-   ! has no pressure gradient, which lets central advection run away at draining
-   ! nodes. ADCIRC_DG_LIMNOFLAT=tol overrides; tol <= 0 turns it off.
-   real(8) :: lim_noflat_tol = 0.1d0
-   ! ADCIRC_DG_LIMNOFLAT_KEEP=1/0: such elements keep their full unlimited slope (1)
-   ! or a fraction lim_noflat_tol of it (0).
-   logical :: lim_noflat_keep = .true.
-   ! ADCIRC_DG_ADVUPWIND=off|ob|all: upwind momentum advection at no node (0),
-   ! at elevation-specified boundary nodes (1, 'ob', default) or at every
-   ! node (2, 'all', experimental: too diffusive).
-   ! At such a node i the central lumped term, the area average of
-   ! (u_avg.grad u)_K over the elements around i, is replaced by an average of
-   ! (u_i.grad u)_K weighted by A_K max(0, -cos(u_i, x_cK - x_i)), so only
-   ! elements upstream of i contribute. With no upstream element (inflow at
-   ! an open boundary) advection is zero, i.e. the exterior state is taken to
-   ! equal the boundary state. The upstream direction is measured in true
-   ! distances (CPP scale factors), but is not adjusted for periodic
-   ! boundaries or condensed nodes.
-   integer :: adv_upwind = 1
 
    protected :: nedel, neled
    protected :: g2root, slopeflag

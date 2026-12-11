@@ -4,7 +4,7 @@
     python3 analyze.py RUNDIR [--case lake_at_rest|bowl|beach|seiche|quarterannular]
 
 Always reports the mass-balance diagnostic (dg_mass_balance.txt, written when
-the run used ADCIRC_DG_MASSCHECK=1) and whether ADCIRC finished. With --case
+the run used &dgControl massCheck=.true.) and whether ADCIRC finished. With --case
 it also reports case-specific accuracy:
   lake_at_rest  max |zeta| at initially wet nodes and max |u| (should be ~0)
   bowl          L2 / max error of zeta against Thacker's solution at wet nodes
@@ -56,7 +56,7 @@ def read_ascii_global(path, ncol):
 def mass_summary(run):
     path = os.path.join(run, "dg_mass_balance.txt")
     if not os.path.exists(path):
-        print("  mass balance: no dg_mass_balance.txt (run with ADCIRC_DG_MASSCHECK=1)")
+        print("  mass balance: no dg_mass_balance.txt (run with &dgControl massCheck=.true.)")
         return
     rows = [l.split() for l in open(path) if not l.startswith("#")]
     if not rows:
