@@ -1,0 +1,12 @@
+R_post1_default_r1	shinnecock	4	1.5	0.0417	2402	11.68	0	ok	1,1
+R_post0_default_r1	shinnecock	4	1.5	0.0417	2402	12.67	0	ok	1,1
+R_post1_default_r1	bowl_dx50	4	1.0	0.01	864	21.37	0	ok (nonfatal input warning)	1,1
+R_post0_default_r1	bowl_dx50	4	1.0	0.01	864	22.32	0	ok (nonfatal input warning)	1,1
+R_post1_default_r2	shinnecock	4	1.5	0.0417	2402	11.81	0	ok	1,1
+R_post0_default_r2	shinnecock	4	1.5	0.0417	2402	12.60	0	ok	1,1
+R_post1_default_r2	bowl_dx50	4	1.0	0.01	864	21.43	0	ok (nonfatal input warning)	1,1
+R_post0_default_r2	bowl_dx50	4	1.0	0.01	864	22.25	0	ok (nonfatal input warning)	1,1
+R_post1_default_r3	shinnecock	4	1.5	0.0417	2402	11.80	0	ok	1,1
+R_post0_default_r3	shinnecock	4	1.5	0.0417	2402	12.66	0	ok	1,1
+R_post1_default_r3	bowl_dx50	4	1.0	0.01	864	21.35	0	ok (nonfatal input warning)	1,1
+R_post0_default_r3	bowl_dx50	4	1.0	0.01	864	22.19	0	ok (nonfatal input warning)	1,1

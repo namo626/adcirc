@@ -152,3 +152,28 @@ What was tried:
 - `-march=native -fopenmp-simd` does not speed it up.
 - `bitwise.sh BIN_A BIN_B` runs 8 shortened cases (wet/dry, rain, annulus)
   with two serial binaries and `cmp`s fort.61/63/64.
+
+## End of step (post_step)
+
+`ADCIRC_DG_TIMERS=1` now also prints four parts of post_step after the total:
+`post_jump` (`jump_EDGE_HYDRO`), `post_wres` (`WRITE_RESULTS` + nodal
+exchange), `post_m2n_ob` (`modal_to_nodal`, `computeOceanPressure`),
+`post_marea` (`momentum_area`). The rest of post_step is the stage-array copy
+and zeroing.
+
+The pressure-jump term was two thirds of post_step. Per interior edge it
+rebuilt the two edge nodes' CG hat functions every step (`findloc`,
+`dg_basis`, evaluation at the Gauss points). These depend only on the mesh, so
+phi·NX and phi·NY at each Gauss point are now saved on the first call.
+Bitwise identical (`bitwise.sh`, both builds, also `ADCIRC_DG_JUMPALL=1`;
+4-rank bowl and short shinnecock output byte-identical).
+
+Seconds, median of 3 (`post_results.tsv`, default build, 2026-12-11):
+
+| case | jump before | after | post_step before | after | DG step before | after | run before | after |
+|---|---|---|---|---|---|---|---|---|
+| bowl_dx50 | 2.05 | 1.13 (−45%) | 3.90 | 2.92 | 13.3 | 12.3 (−7%) | 22.3 | 21.4 |
+| shinnecock | 1.55 | 0.66 (−57%) | 2.29 | 1.37 | 7.37 | 6.48 (−12%) | 12.7 | 11.8 (−7%) |
+
+The other parts are single loops over elements or nodes, about 3% of the
+DG step each; they were left alone.

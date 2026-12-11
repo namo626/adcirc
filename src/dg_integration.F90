@@ -74,10 +74,13 @@ module dg_integration
    ! (rank 0) at the last time step NT. Section tm_dg is the whole DG step.
    logical :: timers_on = .false.
    integer, parameter :: tm_pos = 1, tm_bnd = 2, tm_int = 3, tm_rhs = 4, tm_rk = 5, &
-                         tm_lim = 6, tm_post = 7, tm_proj = 8, tm_dg = 9, tm_n = 9
+                         tm_lim = 6, tm_post = 7, tm_proj = 8, tm_dg = 9, &
+                         tm_pjump = 10, tm_pwres = 11, tm_pm2n = 12, tm_parea = 13, tm_n = 13
+   ! Sections 10-13 are parts of post_step (printed after the total)
    character(len=12), parameter :: tm_name(tm_n) = [character(len=12) :: &
       'pos_depth', 'bnd_edges', 'int_edges', 'rhs_area', 'rk_update', &
-      'slopelim', 'post_step', 'proj_mom', 'DG total']
+      'slopelim', 'post_step', 'proj_mom', 'DG total', &
+      'post_jump', 'post_wres', 'post_m2n_ob', 'post_marea']
    real(8) :: tm_acc(tm_n) = 0.d0
    integer(8) :: tm_t0(tm_n) = 0
 
@@ -380,7 +383,9 @@ contains
             ZE(K, J, 1) = ZE(K, J, NRK + 1)
          end do
       end do
+      call tm_start(tm_pjump)
       call jump_EDGE_HYDRO(1)
+      call tm_stop(tm_pjump)
 
       if (mb_on) call mass_check_end(IT, real(IT, 8)*DTDP)
 
@@ -394,19 +399,25 @@ contains
          end do
       end do
 
+      call tm_start(tm_pwres)
       call write_results()
 
 #ifdef CMPI
       call UPDATER(ETA2, uu1, vv1, 3)
 #endif
+      call tm_stop(tm_pwres)
 
 
 
+      call tm_start(tm_pm2n)
       call modal_to_nodal(ze(:,:,1), ze_nodal(:,:,2))
       call computeOceanPressure(timeh, .false.)
       if (ocean_p_mode == 2 .or. ocean_check_on) call ocean_pressure_jump(IT, real(IT, 8)*DTDP)
+      call tm_stop(tm_pm2n)
 
+      call tm_start(tm_parea)
       call momentum_area(IT, real(IT, 8)*DTDP)
+      call tm_stop(tm_parea)
       call tm_stop(tm_post)
       if (trace_node > 0) then
          do j = 1, MNE
@@ -764,6 +775,12 @@ contains
          end subroutine FLOW_EDGE_HYDRO
 !
          subroutine jump_EDGE_HYDRO(IRK)
+            !! Interior-edge pressure-jump term of eq. (4), assembled to the
+            !! nodes as jumpX/jumpY. The CG hat functions of the edge's two
+            !! nodes, evaluated at the Gauss points and multiplied by the normal,
+            !! depend only on the mesh, so they are computed once (first call)
+            !! and saved per interior edge. The per-step arithmetic is in the
+            !! same order as before, so the result is bitwise unchanged.
 
 !.....Use appropriate modules
 
@@ -774,40 +791,28 @@ contains
             integer, intent(in) :: IRK
       !! Current RK stage
 
-            real(sz) :: ze_ex, hb_ex, sfac_ex, ze_in, U_T
-            real(sz) :: sfac_in, hb_in, nx, ny
-            integer :: el_in, el_ex, el
+            real(sz) :: ze_ex, ze_in, nx, ny
+            integer :: el_in, el_ex
             integer :: n1, n2
-            real(sz) :: U_EDGE, V_EDGE, f_hat
             integer :: L, LED_IN, LED_EX, GED, GP_IN, GP_EX, k, i
-            !REAL(SZ), PARAMETER :: ZERO = 1.D-12
             real(sz) :: phi1(3), phi2(3)
             real(sz) :: phi1_edge, phi2_edge, jump1x, jump1y, jump2x, jump2y, jump
             integer :: n1_loc, n2_loc, nm1, nm2, nm3
+            ! Saved per interior edge L and Gauss point I: phi_n1(x_I)*NX,
+            ! phi_n2(x_I)*NX, phi_n1(x_I)*NY, phi_n2(x_I)*NY
+            real(sz), allocatable, save :: c1x(:, :), c2x(:, :), c1y(:, :), c2y(:, :)
 
-            jumpX = 0.d0
-            jumpY = 0.d0
-            do L = 1, NIEDS
-
-!.......Retrieve the global and local edge number
-
-               GED = NIEDN(L)
-               LED_IN = NEDSD(1, GED)
-               LED_EX = NEDSD(2, GED)
-
-!.......Retrieve the elements which share the edge
-
-               EL_IN = NEDEL(1, GED)
-               EL_EX = NEDEL(2, GED)
-
-!.......If both elements on either side of edge are dry then skip
-               if (jump_skip_dry .and. ((wdflg(el_in) == 0) .or. (wdflg(el_ex) == 0))) cycle
-
-!.....Retrieve the components of the normal vector to the edge
-
+            if (allocated(c1x)) then
+               if (size(c1x, 2) /= NIEDS) deallocate (c1x, c2x, c1y, c2y)
+            end if
+            if (.not. allocated(c1x)) then
+               allocate (c1x(3, NIEDS), c2x(3, NIEDS), c1y(3, NIEDS), c2y(3, NIEDS))
+               do L = 1, NIEDS
+                  GED = NIEDN(L)
+                  LED_IN = NEDSD(1, GED)
+                  EL_IN = NEDEL(1, GED)
                   NX = COSNX(GED)
                   NY = SINNX(GED)
-
                   N1 = NEDNO(1, GED)
                   N2 = NEDNO(2, GED)
 
@@ -828,46 +833,77 @@ contains
                   phi1 = dg_basis(phi1)
                   phi2 = dg_basis(phi2)
 
-!.....Compute ZE, QX, QY, and HB at each edge Gauss quadrature point
-
-                  jump1x = 0.d0
-                  jump2x = 0.d0
-                  jump1y = 0.d0
-                  jump2y = 0.d0
-
-                  quad: do I = 1, 3
-
+                  do I = 1, 3
                      GP_IN = I
-                     GP_EX = NEGP(pa) - I + 1
-
-                     ZE_IN = 0d0
-                     ZE_EX = 0d0
-
                      phi1_edge = 0.d0
                      phi2_edge = 0.d0
-
                      do K = 1, 3
                         phi1_edge = phi1_edge + phi1(K)*phi_edge(K, gp_in, led_in, pa)
                         phi2_edge = phi2_edge + phi2(K)*phi_edge(K, gp_in, led_in, pa)
-                        ZE_IN = ZE_IN + ZE(K, EL_IN, IRK)*PHI_EDGE(K, GP_IN, LED_IN, pa)
-                        ZE_EX = ZE_EX + ZE(K, EL_EX, IRK)*PHI_EDGE(K, GP_EX, LED_EX, pa)
                      end do
+                     c1x(I, L) = phi1_edge*NX
+                     c2x(I, L) = phi2_edge*NX
+                     c1y(I, L) = phi1_edge*NY
+                     c2y(I, L) = phi2_edge*NY
+                  end do
+               end do
+            end if
 
-                     jump = ze_in-ze_ex
+            jumpX = 0.d0
+            jumpY = 0.d0
+            do L = 1, NIEDS
 
-                     jump1x = jump1x + phi1_edge*NX*jump*wegp(I,1)
-                     jump2x = jump2x + phi2_edge*NX*jump*wegp(I,1)
-                     jump1y = jump1y + phi1_edge*NY*jump*wegp(I,1)
-                     jump2y = jump2y + phi2_edge*NY*jump*wegp(I,1)
+!.......Retrieve the global and local edge number
 
-                  enddo quad
+               GED = NIEDN(L)
+               LED_IN = NEDSD(1, GED)
+               LED_EX = NEDSD(2, GED)
 
-                  ! add the jump terms to the two nodes of this edge
-                  jumpX(n1) = jumpX(n1) + jump1x*XLEN(GED) / 2.d0
-                  jumpX(n2) = jumpX(n2) + jump2x*XLEN(GED) / 2.d0
-                  jumpY(n1) = jumpY(n1) + jump1Y*XLEN(GED) / 2.d0
-                  jumpY(n2) = jumpY(n2) + jump2Y*XLEN(GED) / 2.d0
-               
+!.......Retrieve the elements which share the edge
+
+               EL_IN = NEDEL(1, GED)
+               EL_EX = NEDEL(2, GED)
+
+!.......Skip edges with a dry element on either side (ADCIRC_DG_JUMPALL=1: keep all)
+               if (jump_skip_dry .and. ((wdflg(el_in) == 0) .or. (wdflg(el_ex) == 0))) cycle
+
+               N1 = NEDNO(1, GED)
+               N2 = NEDNO(2, GED)
+
+!.....Compute ZE at each edge Gauss quadrature point and the jump
+
+               jump1x = 0.d0
+               jump2x = 0.d0
+               jump1y = 0.d0
+               jump2y = 0.d0
+
+               quad: do I = 1, 3
+
+                  GP_IN = I
+                  GP_EX = NEGP(pa) - I + 1
+
+                  ZE_IN = 0d0
+                  ZE_EX = 0d0
+                  do K = 1, 3
+                     ZE_IN = ZE_IN + ZE(K, EL_IN, IRK)*PHI_EDGE(K, GP_IN, LED_IN, pa)
+                     ZE_EX = ZE_EX + ZE(K, EL_EX, IRK)*PHI_EDGE(K, GP_EX, LED_EX, pa)
+                  end do
+
+                  jump = ze_in - ze_ex
+
+                  jump1x = jump1x + c1x(I, L)*jump*wegp(I, 1)
+                  jump2x = jump2x + c2x(I, L)*jump*wegp(I, 1)
+                  jump1y = jump1y + c1y(I, L)*jump*wegp(I, 1)
+                  jump2y = jump2y + c2y(I, L)*jump*wegp(I, 1)
+
+               end do quad
+
+               ! add the jump terms to the two nodes of this edge
+               jumpX(n1) = jumpX(n1) + jump1x*XLEN(GED)/2.d0
+               jumpX(n2) = jumpX(n2) + jump2x*XLEN(GED)/2.d0
+               jumpY(n1) = jumpY(n1) + jump1Y*XLEN(GED)/2.d0
+               jumpY(n2) = jumpY(n2) + jump2Y*XLEN(GED)/2.d0
+
             end do
 
          end subroutine jump_EDGE_HYDRO
