@@ -1782,7 +1782,8 @@
 !     fort.15 control file, including ANGINN.
 !     ------------------------------------------------------------------
       subroutine initializeBoundaries()
-      use global, only : nbfr, c2ddi, ifsprots, dg_cont
+      use global, only : nbfr, c2ddi, ifsprots
+      use dg_control, only : dg_cont
       USE ADC_CONSTANTS, only: pi
       use boundaries
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE

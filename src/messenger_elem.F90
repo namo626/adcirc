@@ -335,7 +335,6 @@ contains
                end if
             end do
          end do
-         goto 999
       elseif (NMSG == 2) then
          TOT = 0
          do while (TOT < RDIM)
@@ -365,7 +364,6 @@ contains
                end if
             end do
          end do
-         goto 999
       else
          TOT = 0
          do while (TOT < RDIM)
@@ -402,11 +400,7 @@ contains
                end if
             end do
          end do
-         goto 999
       end if
-!
-999   continue
-      return
    end subroutine UPDATER_ELEM_MOD
 
 end module MESSENGER_ELEM

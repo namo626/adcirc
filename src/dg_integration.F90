@@ -4,12 +4,12 @@ module dg_integration
    use NodalAttributes, only: GeoidOffset, LoadGeoidOffset
    use global, only: noff, nodecode, uu1, vv1, qtime1, uu2, vv2, dtdp, nodes_lg
    use mesh, only: NM
-   use DG, only: ZE, RHS_ZE, NEDSD, NEDEL, ATVD, BTVD, DTVD, NEEDN, QNPH_DG, QNAM_DG, &
-                 NFEDN, WDFLG, COSNX, SINNX, XLEN, MAX_BOA_DT, neled, hb, nedno, u_modal, &
+   use DG, only: ZE, RHS_ZE, NEDSD, NEDEL, NEEDN, QNPH_DG, QNAM_DG, &
+                 NFEDN, WDFLG, COSNX, SINNX, XLEN, neled, hb, nedno, u_modal, &
                  v_modal, niedn, phi_corner, efa_dg, emo_dg, nfeds, pa, dofh, needs, edgeq, xegp, wegp, &
                  m_inv, phi_edge, phi_area, xfac, yfac, bathed, sfaced, negp, bath, srfac, ncele, nagp, &
-                 bath, dbathdx, dbathdy, sfac_elem, nrk, leq, nieds, nleq, prep_DG, &
-                 nodal_to_modal, modal_to_nodal, ze_nodal, dg_basis, trace_node
+                 bath, dbathdx, dbathdy, sfac_elem, leq, nieds, nleq, prep_DG, &
+                 modal_to_nodal, ze_nodal, dg_basis, trace_node
    use dg_control, only: dg_mass_check, dg_trace_node, dg_trace_start, dg_lim_noflat_tol
    use ADC_CONSTANTS, only: G
 #ifdef CMPI
@@ -28,7 +28,7 @@ module dg_integration
       !! Local trace node; trace_node is set to it once dg_time >= dg_trace_start
 
    ! Mass-balance diagnostic, enabled with &dgControl massCheck=.true.
-   ! Forward Euler (NRK=1) only. Writes dg_mass_balance.txt (rank 0 under MPI;
+   ! Writes dg_mass_balance.txt (rank 0 under MPI;
    ! sums over owned elements, reduced across ranks).
    logical :: mb_on = .false.
    integer :: mb_unit
@@ -75,8 +75,8 @@ contains
       !! Current time in seconds (including reference time)
 
       integer :: timestepper, NQEDS
-      integer :: I, J, K, KK, NBDI, IRK
-      real(SZ) :: ARK, BRK, time_a, timedg, qtratio
+      integer :: I, J, K, NBDI, IRK
+      real(SZ) :: time_a, timedg, qtratio
 
       dg_time = timeh
       if (it == 1) then
@@ -128,133 +128,125 @@ contains
 
       if (mb_on) call mass_check_begin()
 
-!.....Begin RK time stepper
+!.....Single forward Euler stage (IRK = 1), eq. (5)
 
-      do IRK = 1, NRK
+      IRK = 1
 
-         call positive_depth(it, irk)
-         call nan_check(it, irk, irk, 'positive_depth')
+      call positive_depth(it, irk)
+      call nan_check(it, irk, irk, 'positive_depth')
 #ifndef NDEBUG
       call check_bathy(IT, irk)
       call check_element_depth(IT, irk)
       call check_edge_depth(IT, irk)
 #endif
-         TIMEDG = TIME_A - DTDP
+      TIMEDG = TIME_A - DTDP
 
 !.....Compute the ramping
 
-         RAMPDG = 1.d0
-         RAMPExtFlux = 1.0d0
-         if (NRAMP >= 1) then
-            if (NRAMP == 1) then
-               RAMPDG = tanh((2.d0*((real(IT, 8) - 1) + DTVD(IRK))*DTDP/86400.d0)/DRAMP)
-               RAMPExtFlux = tanh((2.d0*((real(IT, 8) - 1) + DTVD(IRK))*DTDP/86400.d0)/DRAMPExtFlux)
-            end if
-            if (NRAMP == 2) then
-               RAMPDG = tanh((2.d0*((real(IT, 8) - 1) + DTVD(IRK))*DTDP/86400.d0)/DRAMP)
-               RAMPExtFlux = tanh((2.d0*((real(IT, 8) - 1) + DTVD(IRK))*DTDP/86400.d0)/DRAMPExtFlux)
-            end if
-            if (NRAMP == 3) then
-               write (*, *) 'NRAMP = 3 not supported '
-               stop
-            end if
+      RAMPDG = 1.d0
+      RAMPExtFlux = 1.0d0
+      if (NRAMP >= 1) then
+         if (NRAMP == 1) then
+            RAMPDG = tanh((2.d0*(real(IT, 8) - 1)*DTDP/86400.d0)/DRAMP)
+            RAMPExtFlux = tanh((2.d0*(real(IT, 8) - 1)*DTDP/86400.d0)/DRAMPExtFlux)
          end if
+         if (NRAMP == 2) then
+            RAMPDG = tanh((2.d0*(real(IT, 8) - 1)*DTDP/86400.d0)/DRAMP)
+            RAMPExtFlux = tanh((2.d0*(real(IT, 8) - 1)*DTDP/86400.d0)/DRAMPExtFlux)
+         end if
+         if (NRAMP == 3) then
+            write (*, *) 'NRAMP = 3 not supported '
+            stop
+         end if
+      end if
 
 !.......For non-periodic flux bcs (fort.20)
-         ! Copy this from timestep.F
-         if (NFLUXF == 1) then
-            if ((NFFR == 0) .or. (NFFR == -1)) then
-               QTRATIO = (TIMEDG - QTIME1)/FTIMINC
-               NQEDS = 0
-               do I = 1, NVEL
-                  if ((LBCODEI(I) == 2) .or. (LBCODEI(I) == 12) .or. (LBCODEI(I) == 22)) then
-                     NQEDS = NQEDS + 1
-                     if (NQEDS <= NFEDS) then
-                        QNAM_DG(1, NQEDS, 1) = RAMPDG*(QNIN1(I) + QTRATIO*(QNIN2(I) - QNIN1(I)))
-                        QNPH_DG(1, NQEDS, 1) = 0.d0
-                        QNAM_DG(1, NQEDS, 2) = RAMPDG*(QNIN1(I + 1) + QTRATIO*(QNIN2(I + 1) - QNIN1(I + 1)))
-                        QNPH_DG(1, NQEDS, 2) = 0.d0
-                     end if
+      ! Copy this from timestep.F
+      if (NFLUXF == 1) then
+         if ((NFFR == 0) .or. (NFFR == -1)) then
+            QTRATIO = (TIMEDG - QTIME1)/FTIMINC
+            NQEDS = 0
+            do I = 1, NVEL
+               if ((LBCODEI(I) == 2) .or. (LBCODEI(I) == 12) .or. (LBCODEI(I) == 22)) then
+                  NQEDS = NQEDS + 1
+                  if (NQEDS <= NFEDS) then
+                     QNAM_DG(1, NQEDS, 1) = RAMPDG*(QNIN1(I) + QTRATIO*(QNIN2(I) - QNIN1(I)))
+                     QNPH_DG(1, NQEDS, 1) = 0.d0
+                     QNAM_DG(1, NQEDS, 2) = RAMPDG*(QNIN1(I + 1) + QTRATIO*(QNIN2(I + 1) - QNIN1(I + 1)))
+                     QNPH_DG(1, NQEDS, 2) = 0.d0
                   end if
-               end do
-            end if
+               end if
+            end do
+         end if
 
-         end if ! NFLUXF
+      end if ! NFLUXF
 
 !........For non-periodic elevation BCs (fort.19). Will be used in ocean_edge_hydro
 
-         if ((NBFR == 0) .and. (NOPE > 0)) then
-            if (TIME_A > ETIME2) then
-               ETIME1 = ETIME2
-               ETIME2 = ETIME1 + ETIMINC
-               do J = 1, NETA
-                  ESBIN1(J) = ESBIN2(J)
-                  read (19, *) ESBIN2(J)
-               end do
-            end if
-            ETRATIO = (TIMEDG - ETIME1)/ETIMINC
-            do I = 1, NETA
-               NBDI = NBD(I)
-               ETA2(NBDI) = RAMPDG*(ESBIN1(I) + ETRATIO*(ESBIN2(I) - ESBIN1(I)))
+      if ((NBFR == 0) .and. (NOPE > 0)) then
+         if (TIME_A > ETIME2) then
+            ETIME1 = ETIME2
+            ETIME2 = ETIME1 + ETIMINC
+            do J = 1, NETA
+               ESBIN1(J) = ESBIN2(J)
+               read (19, *) ESBIN2(J)
             end do
          end if
-         if (LoadGeoidOffset) then
-            do I = 1, NETA
-               ETA2(NBD(I)) = ETA2(NBD(I)) + GeoidOffset(NBD(I))
-            end do
-         end if
-
-         if (NFEDS > 0) call FLOW_EDGE_HYDRO(irk, timedg)
-
-         if (NEEDS > 0) call OCEAN_EDGE_HYDRO(IRK, timedg, rampdg)
-
-         call INTERNAL_EDGE_HYDRO(IRK)
-
-         call RHS_DG_HYDRO(IRK)
-
-!.......SSP Runge-Kutta Time Scheme
-
-         do I = 1, IRK
-            ARK = ATVD(IRK, I)
-            BRK = BTVD(IRK, I)*DTDP
-            do J = 1, MNE
-               do K = 1, DOFH
-                  ZE(K, J, IRK + 1) = ZE(K, J, irk + 1) + ARK*ZE(K, J, I) + BRK*RHS_ZE(K, J, I)
-               end do
-            end do
+         ETRATIO = (TIMEDG - ETIME1)/ETIMINC
+         do I = 1, NETA
+            NBDI = NBD(I)
+            ETA2(NBDI) = RAMPDG*(ESBIN1(I) + ETRATIO*(ESBIN2(I) - ESBIN1(I)))
          end do
+      end if
+      if (LoadGeoidOffset) then
+         do I = 1, NETA
+            ETA2(NBD(I)) = ETA2(NBD(I)) + GeoidOffset(NBD(I))
+         end do
+      end if
 
-#ifdef CMPI
-         call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
-#endif
-         call nan_check(it, irk, irk + 1, 'flux update')
+      if (NFEDS > 0) call FLOW_EDGE_HYDRO(irk, timedg)
 
-         call slopelimiter(IRK)
-         call nan_check(it, irk, irk + 1, 'slope limiter')
+      if (NEEDS > 0) call OCEAN_EDGE_HYDRO(IRK, timedg, rampdg)
 
-#ifdef CMPI
-         call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
-#endif
-      end do ! IRK = NRK
+      call INTERNAL_EDGE_HYDRO(IRK)
 
-!.....RK stage calculations done. Set the new state as the last RK stage
-      ! Also store the previous timestep in ze0
+      call RHS_DG_HYDRO(IRK)
+
+!.......Forward Euler update, eq. (5): stage 2 holds zeta^{n+1}
+
       do J = 1, MNE
          do K = 1, DOFH
-            ZE(K, J, 1) = ZE(K, J, NRK + 1)
+            ZE(K, J, 2) = ZE(K, J, 1) + DTDP*RHS_ZE(K, J, 1)
+         end do
+      end do
+
+#ifdef CMPI
+      call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
+#endif
+      call nan_check(it, irk, irk + 1, 'flux update')
+
+      call slopelimiter(IRK)
+      call nan_check(it, irk, irk + 1, 'slope limiter')
+
+#ifdef CMPI
+      call updater_elem_mod(ZE, ZE, ZE, IRK + 1, 1)
+#endif
+
+!.....Copy the new state zeta^{n+1} from stage 2 to stage 1
+      do J = 1, MNE
+         do K = 1, DOFH
+            ZE(K, J, 1) = ZE(K, J, 2)
          end do
       end do
       call jump_EDGE_HYDRO(1)
 
       if (mb_on) call mass_check_end(IT, real(IT, 8)*DTDP)
 
-!.....Zero out the RK stage arrays
-      do KK = 2, NRK + 1
-         do J = 1, MNE
-            do K = 1, DOFH
-               ZE(K, J, KK) = 0.d0
-               RHS_ZE(K, J, KK - 1) = 0.d0
-            end do
+!.....Zero out the stage arrays
+      do J = 1, MNE
+         do K = 1, DOFH
+            ZE(K, J, 2) = 0.d0
+            RHS_ZE(K, J, 1) = 0.d0
          end do
       end do
 
@@ -367,7 +359,7 @@ contains
                   hb_in, hb_ex, sfac_in, sfac_ex, nx, ny
       real(sz) :: f_hat
 
-      do 1000 L = 1, NFEDS
+      do L = 1, NFEDS
 
 !.....Retrieve the global and local edge number
 
@@ -380,7 +372,7 @@ contains
 
 !.....If the element is dry then skip the edge calculation
 
-         if (WDFLG(EL_IN) == 0) goto 1000
+         if (WDFLG(EL_IN) == 0) cycle
 
 !.....Retrieve the components of the normal vector to the edge
 
@@ -472,7 +464,7 @@ contains
 
          end do
 
-1000     continue
+      end do
 
          end subroutine FLOW_EDGE_HYDRO
 !
@@ -1207,7 +1199,7 @@ contains
 !     mode 1 in RHS_DG_HYDRO, dt*A_K*sum_i SRFAC(1,i,K)*R_K, is subtracted
 !     from r_K and counted as a source. Globally:
 !        V(t) - V(0) - (cumulative net boundary inflow) - (cumulative rain) = 0.
-!     Valid for forward Euler (NRK = 1). Under MPI, r_K is
+!     Forward Euler (the only time stepper). Under MPI, r_K is
 !     evaluated for owned elements only (their edge fluxes are all computed
 !     locally), boundary inflow is counted on edges of owned elements, and
 !     volume, inflow, sum|r_K|, n_wet (sum) and max|r_K|/A_K (max) are reduced.
@@ -1218,10 +1210,6 @@ contains
             integer :: j
 
             if (.not. dg_mass_check) return
-            if (NRK /= 1) then
-               if (myproc == 0) write (*, *) 'dgControl massCheck ignored: requires NRK = 1'
-               return
-            end if
 
             mb_on = .true.
             allocate (mb_edge_flux(MNED), mb_ze_old(MNE), mb_is_bnd(MNED))
@@ -1347,43 +1335,6 @@ contains
                mb_cum_inflow, gerr, gerr/mb_vol0, rmax, rsum, nint(nwet), mb_cum_rain
             if (mod(it, 100) == 0) flush (mb_unit)
          end subroutine mass_check_end
-
-         subroutine adjust_depth()
-            use global, only: NOFF, nodecode, uu1, vv1
-            use global, only: H0
-            use mesh, only: NM, DP
-            use mod_sizes, only: MNE
-
-            implicit none
-
-           integer :: j, k, kk
-           real(sz) :: zevertex(3), depth(3)
-
-           do j = 1,MNE
-               zevertex = 0.d0
-
-               do Kk = 1, 3
-                  ZEVERTEX(1) = ZEVERTEX(1) + PHI_CORNER(KK, 1, 1)*ZE(kk, j, 1)
-                  ZEVERTEX(2) = ZEVERTEX(2) + PHI_CORNER(KK, 2, 1)*ZE(kk, j, 1)
-                  ZEVERTEX(3) = ZEVERTEX(3) + PHI_CORNER(KK, 3, 1)*ZE(kk, j, 1)
-               end do
-
-               do k = 1, 3
-                  depth(k) = zevertex(k) + DP(NM(j, k))
-                  if (depth(k) < (H0-1e6)) then
-                     if (abs(H0 - depth(k)) < 1d-2) then
-                        zevertex(k) = H0 + 0.1d0 - dp(nm(j,k))
-                     endif
-                  endif
-               end do
-! Reproject vertex values into DG modes
-               ZE(1, J, 1) = 1.d0/3.d0*(zevertex(1) + zevertex(2) + zevertex(3))
-               ZE(2, J, 1) = -1.d0/6.d0*(zevertex(1) + zevertex(2)) + 1.d0/3.d0*zevertex(3)
-               ZE(3, J, 1) = -0.5d0*zevertex(1) + 0.5d0*zevertex(2)
-            enddo
-
-         end subroutine adjust_depth
-
 
          subroutine positive_depth(it, irk)
 !! Enforce ZE to have positive depth using the algorithm in

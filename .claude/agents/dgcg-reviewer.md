@@ -43,7 +43,7 @@ Check the change for these, in priority order:
 2. **Wet/dry consistency.** The same edge or element must be classified the
    same way wherever it is used: `INTERNAL_EDGE_HYDRO`, `ocean_edge_hydro`,
    `FLOW_EDGE_HYDRO`, `positive_depth`, `jump_EDGE_HYDRO` (including the
-   default dry-edge skip and the `ADCIRC_DG_JUMPALL` path), and `Mom_Eqs_New_NC` in `src/momentum.F`
+   dry-edge skip), and `Mom_Eqs_New_NC` in `src/momentum2d.F`
    (`NOFF`/`WDFLG`, `NODECODE`). Also check when each flag is updated within
    the step relative to when it is read. A mismatch of exactly this kind
    between the jump term and the momentum assembly caused the lake-at-rest
@@ -74,6 +74,13 @@ Check the change for these, in priority order:
    - array bounds, for example `NEDEL(2)` on boundary edges;
    - code that only works because the `#ifndef NDEBUG` checks are compiled
      out.
+9. **Project conventions.** For new or changed code, check the rules in
+   section 3 of `FORTRAN_CONVENTIONS.md`, which no linter enforces: no new
+   `GLOBAL` variables, options in a fort.15 namelist that adcprep passes
+   through (not environment variables), modules linked by adcprep free of
+   solver dependencies, new sources in every CMake target that needs them,
+   and no exact comparisons of reals. Formatting and the rules that
+   pre-commit or the developer-mode build already catch are out of scope.
 
 ## Report format
 
@@ -86,6 +93,7 @@ List findings from most to least severe. For each one, give:
   they violate.
 
 Label each finding **confirmed** if you traced it through the code, or
-**plausible** if it depends on something you could not verify. Leave out
-style comments unless they hide a bug. If you find nothing serious, say so
+**plausible** if it depends on something you could not verify. Put item 9
+findings in a separate short **Conventions** list after the defects. Leave
+out other style comments unless they hide a bug. If you find nothing serious, say so
 plainly and list what you checked. Don't invent problems to fill the report.

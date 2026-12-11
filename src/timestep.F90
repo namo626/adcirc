@@ -80,9 +80,10 @@ contains
 
       use GLOBAL, only: METONLY, NDDT, CTIP, C2DDI, C3DVS, C2D_PTrans, NT, &
                         NWS, WSX2, WSY2, PR2, WVNXOUT, WVNYOUT, &
-                        usingDynamicWaterLevelCorrection, DG_CONT, H1, H2
+                        usingDynamicWaterLevelCorrection, H1, H2
       use GWCE, only: solveGWCE
       use dg_integration, only: dg_hydro_timestep
+      use dg_control, only: dg_cont
       use subgrid, only: subgrid_level0
       use mod_terminate, only: terminate, ADCIRC_EXIT_FAILURE
       use MOMENTUM2D, only: solve2DMomentumEq

@@ -87,8 +87,7 @@ C-----------------------------------------------------------------------
      &   directvelWD,useHF,Limit_WaveStressGrad, directvelWD,useHF, 
      &   gwceHistoryPrevWet,
      &   WarnVel, toLowercase,UseInterpInset,found_InterpInset_Namelist,
-     &   Pfile_inset, Wfile_inset, InsetControlFile, TimeConv, logNamelistReadStatus,
-     &   dg_cont, rainflag
+     &   Pfile_inset, Wfile_inset, InsetControlFile, TimeConv, logNamelistReadStatus
 #if defined CSWAN
      &   , SWAN_OutputHS, SWAN_OutputDIR,
      &    SWAN_OutputTM01, SWAN_OutputTPS, SWAN_OutputWIND,
@@ -156,7 +155,8 @@ Casey 251212: Adding time control.
       USE OWIWIND,ONLY: nPowellSearchDomains
       USE dg_precipitation, only: read_rain_control, found_rain_nml,
      &   const_rain_rate, rain_momentum, rain_stop
-      USE dg_control, only: read_dg_control, found_dg_control_nml,
+      USE dg_control, only: dg_cont, set_dg_mode,
+     &   read_dg_control, found_dg_control_nml,
      &   dg_mass_check, dg_trace_node, dg_trace_start, dg_lim_noflat_tol
       USE MOD_WETDRY, ONLY : noffActive, velmin
       USE ITPACKV
@@ -1274,22 +1274,20 @@ c     - - - - - - - - - - - - - - - - - - - - - - - -
      &        ': New GWCE and stress based Momentum Eqs.'
       ELSEIF (IM.EQ.4) THEN
          C2DDI         = .TRUE.
-         DG_Cont       = .TRUE.
+         call set_dg_mode(4)
          ILump=0
          WRITE(16,*) '    ADCIRC is configured for a Barotropic 2DDI ',
      &        'run using: DG continuity formulation and CG Momentum Eq formulations'
       ELSEIF (IM.EQ.5) THEN
          C2DDI         = .TRUE.
-         DG_Cont       = .TRUE.
-         rainflag      = 1
+         call set_dg_mode(5)
          ILump=0
          WRITE(16,*) '    ADCIRC is configured for a Barotropic 2DDI ',
      &        'run using: DG continuity formulation and CG Momentum Eq formulations',
      &          ' with constant rain on the whole domain'
       ELSEIF (IM.EQ.6) THEN
          C2DDI         = .TRUE.
-         DG_Cont       = .TRUE.
-         rainflag      = 3
+         call set_dg_mode(6)
          ILump=0
          WRITE(16,*) '    ADCIRC is configured for a Barotropic 2DDI ',
      &        'run using: DG continuity formulation and CG Momentum Eq formulations',
@@ -1438,17 +1436,15 @@ c     - - - - - - - - - - - - - - - - - - - - - - - -
             WRITE(16,*) '        & Alis improved dispersion relation'
          ELSEIF (IMDig6.EQ.4) THEN
             Ilump=1
-            DG_CONT = .TRUE.
+            call set_dg_mode(4)
             WRITE(16,*) '        Elevation solved with DG formulation'
          ELSEIF (IMDig6.EQ.5) THEN
             Ilump=1
-            DG_CONT = .TRUE.
-            rainflag = 1
+            call set_dg_mode(5)
             WRITE(16,*) '        Elevation solved with DG formulation + constant rain'
          ELSEIF (IMDig6.EQ.6) THEN
             Ilump=1
-            DG_CONT = .TRUE.
-            rainflag = 3
+            call set_dg_mode(6)
             WRITE(16,*) '        Elevation solved with DG formulation + R-CLIPER rain'
          ENDIF
          ! WJP modifications for adding baroclinic mode

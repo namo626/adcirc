@@ -4519,6 +4519,7 @@ C-----------------------------------------------------------------------
 
       USE MOD_SIZES
       USE GLOBAL
+      USE dg_control, ONLY : dg_cont
       use mod_logging, only: t_log_scope, init_log_scope, allMessage,
      &  logMessage, DEBUG, INFO, screenUnit
       USE MOD_HARMONIC_ANALYSIS

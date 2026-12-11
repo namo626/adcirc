@@ -143,8 +143,8 @@ contains
                         iths, &
                         nolica, nolicat, nolifa, nt, &
                         version_number, &
-                        CTIP, L_N, dynamicWaterLevelCorrectionDelta, &
-                        rainflag
+                        CTIP, L_N, dynamicWaterLevelCorrectionDelta
+      use dg_control, only: rainflag
       use mod_logging, only: allMessage, screenMessage, &
                              openLogFile, screenUnit, &
                              nabout, nscreen, ECHO, t_log_level, t_log_scope, init_log_scope

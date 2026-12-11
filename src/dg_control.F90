@@ -1,5 +1,9 @@
 !> @file dg_control.F90
-!> @brief Run-time options for the DG continuity solver (&dgControl namelist)
+!> @brief DG continuity mode and run-time options (&dgControl namelist)
+!>
+!> dg_cont and rainflag are set from the last digit of IM by read_input
+!> (set_dg_mode): 4 = DG continuity, 5 = DG with constant rain, 6 = DG with
+!> R-CLIPER rain.
 !>
 !> The optional &dgControl namelist in fort.15 is read by read_input (adcirc,
 !> padcirc) and by adcprep, which copies it into each subdomain fort.15:
@@ -22,7 +26,7 @@ module dg_control
    implicit none
 
    private
-   public :: read_dg_control, write_dg_control
+   public :: read_dg_control, write_dg_control, set_dg_mode
 
    real(8), parameter :: default_lim_noflat_tol = 0.1d0
    real(8), parameter :: default_trace_start = -huge(1.d0)
@@ -34,6 +38,10 @@ module dg_control
    real(8) :: limNoFlatTol = default_lim_noflat_tol
    namelist /dgControl/ massCheck, traceNode, traceStart, limNoFlatTol
 
+   logical, public, protected :: dg_cont = .false.
+      !! True if the continuity equation is solved with DG (IM ending in 4-6)
+   integer, public, protected :: rainflag = 0
+      !! Rain model: 0 none, 1 constant (IM ending in 5), 3 R-CLIPER (6)
    logical, public, protected :: found_dg_control_nml = .false.
       !! True if &dgControl was found in fort.15
    logical, public, protected :: dg_mass_check = .false.
@@ -46,6 +54,23 @@ module dg_control
       !! Copy of limNoFlatTol
 
 contains
+
+   !> Turn on DG continuity, with rain set by the last digit of IM
+   !> @param[in] im_digit last digit of IM: 4 (no rain), 5 (constant rain)
+   !>            or 6 (R-CLIPER rain)
+   subroutine set_dg_mode(im_digit)
+      implicit none
+      integer, intent(in) :: im_digit
+      dg_cont = .true.
+      select case (im_digit)
+      case (5)
+         rainflag = 1
+      case (6)
+         rainflag = 3
+      case default
+         rainflag = 0
+      end select
+   end subroutine set_dg_mode
 
    !> Read the optional &dgControl namelist from an open fort.15, then rewind it
    !> @param[in] iunit unit number of the open fort.15

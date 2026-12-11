@@ -32,8 +32,8 @@ otherwise, "the method" below means this DG-CG coupling and not stock ADCIRC.
 - Momentum: linear CG with a lumped mass matrix. Because ζ_h is discontinuous, the
   pressure gradient is written weakly: the sum of elementwise gradients ∇_h ζ_h plus
   the interior-edge jump term `-g Σ_F <[ζ_h], w·n_F>`, eq. (4).
-- Time stepping: forward Euler for DG, eq. (5). SSPRK is also available by changing
-  `RK_STAGE`/`RK_ORDER`, which are hard-coded to 1 in `PREP_DG` (`src/dg.F90`). Within step n, solve ζ^{n+1} from (ζ^n, u^n) first, then
+- Time stepping: forward Euler for DG, eq. (5) (`NRK = 1`; the SSPRK code from
+  DG-SWEM was removed). Within step n, solve ζ^{n+1} from (ζ^n, u^n) first, then
   solve u^{n+1} from (ζ^{n+1}, u^n). The momentum equation uses only the *future*
   elevation in the pressure term (no time averaging) to stay consistent with forward
   Euler.
@@ -64,7 +64,7 @@ far too early. Test cases: `rain_basin`, `rain_plane`, `rain_basin_stop`,
 
 | Concept | Location |
 |---|---|
-| DG state, allocation, quadrature, basis, edge data | `src/dg.F90` (`PREP_DG`, `CREATE_EDGE_DATA`, `QUADRATURE`, `ORTHOGONAL_BASIS`, `RK_TIME`, `modal_to_nodal`) |
+| DG state, allocation, quadrature, basis, edge data | `src/dg.F90` (`PREP_DG`, `CREATE_EDGE_DATA`, `QUADRATURE`, `ORTHOGONAL_BASIS`, `modal_to_nodal`) |
 | Main DG step, eqs. (5)/(6) | `src/dg_integration.F90: DG_HYDRO_TIMESTEP` (called from `src/timestep.F` in place of `solveGWCE`) |
 | Area integral `(∇v, F)_K` | `RHS_DG_HYDRO` |
 | Interior edge flux `<F̂·n, v>` (LLF, wet/dry edge rules) | `INTERNAL_EDGE_HYDRO` |
@@ -76,7 +76,7 @@ far too early. Test cases: `rain_basin`, `rain_plane`, `rain_basin_stop`,
 | Pressure-jump term in eq. (4) → nodal `jumpX/jumpY` | `jump_EDGE_HYDRO` |
 | DG → nodal `ETA2` (area-weighted average) and `NODECODE` | `WRITE_RESULTS` |
 | Exact elevation at ocean boundary nodes for the pressure gradient | `computeOceanPressure` (overwrites `ETA2` at elevation-specified nodes) |
-| Elementwise ∇_h ζ_h and the jump term in momentum | `src/momentum.F: Mom_Eqs_New_NC` (uses `ze_nodal`, then adds `3*dt*g*jumpX/Y` to `MOM_LV_X/Y` before the `TotalArea` normalization) |
+| Elementwise ∇_h ζ_h and the jump term in momentum | `src/momentum2d.F: Mom_Eqs_New_NC` (uses `ze_nodal`, then adds `3*dt*g*jumpX/Y` to `MOM_LV_X/Y` before the `TotalArea` normalization) |
 | Element-based MPI halo exchange | `src/messenger_elem.F90` (`updater_elem_mod`); nodal exchange stays in `messenger.F` |
 | Domain decomposition for DG element/edge data | `prep/decomp.F`, `prep/prep.F`, `prep/adcprep.F` (`DG_CONT` branches) |
 
@@ -114,10 +114,14 @@ far too early. Test cases: `rain_basin`, `rain_plane`, `rain_basin_stop`,
 - The debug checks (`check_bathy`, `check_element_depth`, `check_edge_depth`) are
   wrapped in `#ifndef NDEBUG`. `CMakeLists.txt` defines `NDEBUG` for Fortran in
   every build type except Debug, so these checks only run in Debug builds.
-- `src/dg.F90` is a large port from DG-SWEM, and much of it (higher-p and
-  general-quadrature code) is unused at p=1. Prefer small, targeted edits there.
+- `src/dg.F90` is a port from DG-SWEM, trimmed to linear (p=1) triangles: the
+  higher-p, quadrilateral, 3D, p-adaptive and SSPRK code was removed. The Roe
+  flux (`fluxtype=1`) is kept, though unused. Prefer small, targeted edits there.
 - Fortran sources mix fixed form (`.F`) and free form (`.F90`). Match the form of
   the file you are editing.
+- Follow `FORTRAN_CONVENTIONS.md` for new code: upstream style rules, the exact
+  lint/strict-build commands, project rules the linters miss, and a
+  pre-commit checklist. Like this file, it stays out of upstream PRs.
 
 ## Build
 
