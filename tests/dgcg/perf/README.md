@@ -118,3 +118,37 @@ blocks if-conversion), but the vector version is ~8% slower than the scalar
 one: the per-element gathers dominate. So the loop carries no simd directive.
 The same SIMD build changes velocities elsewhere in the last printed digit
 (1e-13, non-DG code), so cross-build comparisons are not bitwise.
+
+## Slope limiter
+
+`SLOPELIMITER` now (1) gets the node bounds (min/max of the element means
+around each node) and the front-node flags from one element loop that scatters
+to the three vertices, instead of a node loop gathering over `ELETAB`; (2)
+keeps its work arrays between calls and exchanges them in one `UPDATER` call;
+(3) runs the blocked vertex-limiting loop over a list of the wet elements
+only, with a block size of 16 instead of 8. Results are bitwise identical to the
+previous code (`bitwise.sh`: 8 cases, both builds, `ADCIRC_DG_LIMSKIPFRONT`,
+`LIMWETONLY`+`LIMNOFLAT_KEEP=0`, `LIMNOFLAT=-1`, `ADCIRC_DG_RK=3,2`); 4-rank
+runs of bowl and a short shinnecock give byte-identical output to before.
+
+Limiter time and DG step (s), median of 3 (`lim_results.tsv`, 2026-12-11,
+default build; the SIMD build is the same within noise):
+
+| case | limiter before | after | DG step before | after | run before | after |
+|---|---|---|---|---|---|---|
+| bowl_dx50 (mostly dry) | 5.33 | 2.03 (−62%) | 17.6 | 14.6 (−17%) | 27.3 | 24.3 (−11%) |
+| shinnecock (mostly wet) | 1.66 | 1.61 | 7.90 | 7.89 | 13.6 | 13.6 |
+
+What was tried:
+
+- The node-bound rewrite alone: −7% of limiter time on bowl_dx50, none on
+  shinnecock. The win is skipping dry elements, which the old block loop
+  processed (on stale block data) and then discarded.
+- A plain per-element loop over the wet elements (no blocks): as fast on bowl
+  but 35% *slower* on shinnecock, with or without branch-free `merge`s. Each
+  element's limiting is a serial chain (3 passes × 3 vertices, each with a
+  divide), so a scalar loop is latency-bound; the block loop interleaves
+  independent elements. Block size 4: +6%, 16: −5% against 8.
+- `-march=native -fopenmp-simd` does not speed it up.
+- `bitwise.sh BIN_A BIN_B` runs 8 shortened cases (wet/dry, rain, annulus)
+  with two serial binaries and `cmp`s fort.61/63/64.

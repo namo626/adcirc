@@ -2182,8 +2182,8 @@ contains
 
          subroutine SLOPELIMITER(IRK)
 
-            use DG, only: ze, el_count, eletab
-            use mod_sizes, only: MNP, MNEI, MNE
+            use DG, only: ze, el_count
+            use mod_sizes, only: MNP, MNE
 
 #ifdef CMPI
             use MESSENGER, only: updateR
@@ -2193,87 +2193,90 @@ contains
 
             integer, intent(in) :: IRK
 
-            integer, parameter :: blocksize = 8
+            integer, parameter :: blocksize = 16
             integer ::  block_start, block_end
-            integer ::  LL, INC1, INC2, INC3, I, J, jj, kk, k, bb
+            integer ::  LL, INC1, INC2, INC3, I, J, jj, kk, k, nb, nwl
 
             real(SZ), dimension(blocksize, 3) :: ZEC, ZEVERTEX, DIF
             real(SZ), dimension(blocksize) :: SUMLOC, SUMDIF, SIGNDIF
             integer, dimension(blocksize) :: KDP
             real(SZ), dimension(blocksize, 3) :: zemin1, zemax1
 
-            real(sz) :: REDFAC(blocksize), REDMAX(blocksize), bound, div(blocksize)
+            real(sz) :: REDFAC(blocksize), REDMAX(blocksize), div(blocksize)
             real(sz) :: dev_un, dev_lim
-            real(SZ), allocatable :: FRONT_L(:)
-            integer :: nwet_l
-            real(sz) :: ze_dg(MNEI)
-            real(SZ), allocatable :: ZE_MIN1(:), ZE_MAX1(:), QX_MIN1(:), QX_MAX1(:)
-            real(SZ), allocatable :: QY_MIN1(:), QY_MAX1(:)
-            integer :: N1, N2, N3, NO_NBORS, NBOR_EL, NP, NE
+            real(sz) :: zc
+            ! Node bounds, saved between calls (MNP is fixed after prep)
+            real(SZ), allocatable, save :: FRONT_L(:), ZE_MIN1(:), ZE_MAX1(:)
+            integer, allocatable, save :: nwet_n(:), wel(:)
+            integer :: N1, N2, N3, NP, NE
 
             NP = MNP
             NE = MNE
 
-            allocate (ZE_MIN1(NP), ZE_MAX1(NP), QX_MIN1(NP))
-            allocate (QY_MIN1(NP), QY_MAX1(NP), QX_MAX1(NP))
-            allocate (FRONT_L(NP))
-            !     FIND THE MAXIMUM AND MINIMUM OF EACH VARIABLE OVER ALL ELEMENTS
-            !     SHARING A NODE
+            if (.not. allocated(ZE_MIN1)) then
+               allocate (ZE_MIN1(NP), ZE_MAX1(NP), FRONT_L(NP), nwet_n(NP), wel(MNE))
+            end if
 
-            bound = 1.0d-5
+            !     MAXIMUM AND MINIMUM OF THE ELEMENT MEANS OVER ALL ELEMENTS SHARING
+            !     EACH NODE, and the number of wet elements at each node. One pass
+            !     over the elements scattering to their vertices; min/max are exact,
+            !     so this equals the former node-by-node gather over ELETAB wherever
+            !     ELETAB lists every element at the node. It can miss elements at
+            !     nodes whose neighbours tie in angle (coincident weir nodes), and
+            !     then the old gather read unset ELETAB entries.
 
             do I = 1, NP
                ZE_MIN1(I) = 99999.d0
                ZE_MAX1(I) = -99999.d0
-               QX_MIN1(I) = 99999.d0
-               QX_MAX1(I) = -99999.d0
-               QY_MIN1(I) = 99999.d0
-               QY_MAX1(I) = -99999.d0
-
-               NO_NBORS = EL_COUNT(I)
-
-               ! Front node: belongs to both wet and dry elements (current NOFF)
-               nwet_l = 0
-               do J = 1, NO_NBORS
-                  nwet_l = nwet_l + noff(ELETAB(I, 1 + J))
-               end do
-               FRONT_L(I) = 0.d0
-               if (nwet_l > 0 .and. nwet_l < NO_NBORS) FRONT_L(I) = 1.d0
-
-               do J = 1, NO_NBORS
-                  NBOR_EL = ELETAB(I, 1 + J)
-
-                  !IF(noff(NBOR_EL).EQ.0) CYCLE ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
-                  if (lim_wet_only .and. noff(NBOR_EL) == 0) cycle
-
-                  ZE_DG(J) = ZE(1, NBOR_EL, IRK + 1)
-
-                  if (ZE_DG(J) < ZE_MIN1(I)) then
-                     ZE_MIN1(I) = ZE_DG(J)
-                  end if
-                  if (ZE_DG(J) > ZE_MAX1(I)) then
-                     ZE_MAX1(I) = ZE_DG(J)
-                  end if
-               end do
+               nwet_n(I) = 0
             end do
-            !     LOOP OVER ELEMENTS TO CALCULATE NEW VERTEX VALUES
+
+            do J = 1, NE
+               N1 = NM(J, 1)
+               N2 = NM(J, 2)
+               N3 = NM(J, 3)
+               nwet_n(N1) = nwet_n(N1) + noff(J)
+               nwet_n(N2) = nwet_n(N2) + noff(J)
+               nwet_n(N3) = nwet_n(N3) + noff(J)
+               if (lim_wet_only .and. noff(J) == 0) cycle
+               zc = ZE(1, J, IRK + 1)
+               if (zc < ZE_MIN1(N1)) ZE_MIN1(N1) = zc
+               if (zc > ZE_MAX1(N1)) ZE_MAX1(N1) = zc
+               if (zc < ZE_MIN1(N2)) ZE_MIN1(N2) = zc
+               if (zc > ZE_MAX1(N2)) ZE_MAX1(N2) = zc
+               if (zc < ZE_MIN1(N3)) ZE_MIN1(N3) = zc
+               if (zc > ZE_MAX1(N3)) ZE_MAX1(N3) = zc
+            end do
+
+            ! Front node: belongs to both wet and dry elements (current NOFF)
+            do I = 1, NP
+               FRONT_L(I) = 0.d0
+               if (nwet_n(I) > 0 .and. nwet_n(I) < EL_COUNT(I)) FRONT_L(I) = 1.d0
+            end do
 
 #ifdef CMPI
-            call UPDATER(ZE_MIN1, ZE_MAX1, QX_MIN1, 3)
-            call UPDATER(QX_MAX1, QY_MIN1, QY_MAX1, 3)
-            call UPDATER(FRONT_L, QX_MIN1, QX_MAX1, 1)
+            call UPDATER(ZE_MIN1, ZE_MAX1, FRONT_L, 3)
 #endif
 
-            bb = 1
+            !     LIST OF WET ELEMENTS (dry ones are not limited). Elements are
+            !     processed in blocks of blocksize from this list: each element's
+            !     limiting is a long serial chain (3 passes x 3 vertices, with a
+            !     divide), and interleaving a block of elements hides its latency.
+            nwl = 0
+            do i = 1, NE
+               if (noff(i) == 0) cycle ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
+               nwl = nwl + 1
+               wel(nwl) = i
+            end do
 
-            do j = 1, NE, blocksize
+            do j = 1, nwl, blocksize
                block_start = j
-               block_end = min(NE, j + blocksize - 1)
+               block_end = min(nwl, j + blocksize - 1)
+               nb = block_end - block_start + 1
 
                !$omp simd
-               simd1: do i = block_start, block_end
-                  jj = i - block_start + 1
-                  IF(noff(I).EQ.0) CYCLE ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
+               simd1: do jj = 1, nb
+                  i = wel(block_start + jj - 1)
                   N1 = NM(I, 1)
                   N2 = NM(I, 2)
                   N3 = NM(I, 3)
@@ -2315,8 +2318,7 @@ contains
                !
                do LL = 1, 3
                   !$omp simd
-                  simd2: do i = block_start, block_end
-                     jj = i - block_start + 1
+                  simd2: do jj = 1, nb
                      SUMLOC(jj) = (ZEVERTEX(jj, 1) + ZEVERTEX(jj, 2) + ZEVERTEX(jj, 3))/3.0d0
                      SUMDIF(jj) = (SUMLOC(jj) - ZEC(jj, 1))*3.0d0
                      SIGNDIF(jj) = DSIGN(1.d0, SUMDIF(jj))
@@ -2333,8 +2335,7 @@ contains
                   end do simd2
                   !
                   !$omp simd
-                  simd3: do i = block_start, block_end
-                     jj = i - block_start + 1
+                  simd3: do jj = 1, nb
                      do K = 1, 3
                         DIV(jj) = DMAX1(1.d0, DFLOAT(KDP(jj)))
                         if (DIF(jj, K) > 0) then
@@ -2355,9 +2356,8 @@ contains
                   end do simd3
                end do
                !$omp simd
-               simd4: do i = block_start, block_end
-                  jj = i - block_start + 1
-                  IF(noff(I).EQ.1) then ! DON'T COUNT DRY ELEMENTS  sb 02/26/07
+               simd4: do jj = 1, nb
+                  i = wel(block_start + jj - 1)
                   if (lim_skip_front) then
                      if (FRONT_L(NM(I, 1)) + FRONT_L(NM(I, 2)) + FRONT_L(NM(I, 3)) > 0.d0) cycle
                   end if
@@ -2386,7 +2386,6 @@ contains
                   ZE(2, I, IRK + 1) = -1.d0/6.d0*(ZEVERTEX(jj, 1) + ZEVERTEX(jj, 2)) &
                                       + 1.d0/3.d0*ZEVERTEX(jj, 3)
                   ZE(3, I, IRK + 1) = -.5d0*ZEVERTEX(jj, 1) + .5d0*ZEVERTEX(jj, 2)
-                  endif
                end do simd4
 
             end do
