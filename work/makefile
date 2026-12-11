@@ -399,8 +399,8 @@ BC3D_MSRC = couple2baroclinic3D.F
 GL2LOC_MSRC = gl2loc_mapping.F90
 TIDE_MSRC = astronomic.F90 sun.F90 moon.F90 sun_moon_system.F90 ephemerides.F90 tidalpotential.F90 
 ITTIDE_MSRC = internaltide.F90
-# DG continuity: run-time control module, used outside the DG solver too
-DG_MSRC = dg_control.F90
+# DG continuity: run-time control and rain modules, used outside the DG solver too
+DG_MSRC = dg_control.F90 dg_precipitation.F90
 
 HASH_MOBJ:= $(patsubst %.F90, $(O_DIR)%.o, $(HASH_MSRC) )
 WD_MOBJ:= $(patsubst %.F90, $(O_DIR)%.o, $(WD_MSRC) )
@@ -890,6 +890,7 @@ $(O_DIR)quadrature.o : quadrature.F90
 $(O_DIR)couple2baroclinic3D.o : couple2baroclinic3D.F $(ADC_MOBJ) $(SPG_MOBJ)
 # DG continuity solver (IM ending in 4)
 $(O_DIR)dg_control.o  : dg_control.F90
+$(O_DIR)dg_precipitation.o : dg_precipitation.F90 $(ADC_MOBJ) $(MESH_MOBJ)
 $(O_DIR)messenger_elem.o : messenger_elem.F90 $(O_DIR)sizes.o $(O_DIR)global.o
 $(O_DIR)dg.o          : dg.F90 $(ADC_MOBJ) $(TERM_MOBJ) $(MESH_MOBJ) $(BND_MOBJ) $(NA_MOBJ) $(DGMSG_MOBJ)
 $(O_DIR)dg_integration.o : dg_integration.F90 $(O_DIR)dg.o $(DG_MOBJ) $(GWCE_MOBJ) $(ADC_MOBJ) $(TERM_MOBJ) $(MESH_MOBJ) $(BND_MOBJ) $(NA_MOBJ) $(MSG_MOBJ) $(DGMSG_MOBJ)
@@ -901,6 +902,7 @@ $(O_DIR)timestep.o    : $(O_DIR)dg_integration.o $(DG_MOBJ)
 $(O_DIR)adcirc.o      : $(DG_MOBJ)
 $(O_DIR)prep.o        : $(DG_MOBJ)
 $(O_DIR)read_global.o : $(DG_MOBJ)
+$(O_DIR)wind.o        : $(O_DIR)dg_precipitation.o
 
 #  adcirc & $(PARALLEL_ADCIRC)
 

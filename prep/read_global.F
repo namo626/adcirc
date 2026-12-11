@@ -513,6 +513,7 @@ C---------------------------------------------------------------------
       USE PREP_WEIR
       USE NODALATTRIBUTES, ONLY : outputTau0
       use memory_usage
+      use dg_precipitation, only : read_rain_control
       use dg_control, only : read_dg_control
       IMPLICIT NONE
 
@@ -670,6 +671,8 @@ c... tcm v50.79 added
 C-------------------------------------------------------------
 !Aman Tejaswi added namelist for NETCDF Inset
 
+C     DG rain namelist (&dgRainControl), passed through by PREP15
+      call read_rain_control(15)
 C     DG options namelist (&dgControl), passed through by PREP15
       call read_dg_control(15)
 C
