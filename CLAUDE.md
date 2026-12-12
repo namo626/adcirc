@@ -124,9 +124,12 @@ far too early. Test cases: `rain_basin`, `rain_plane`, `rain_basin_stop`,
   settling) is rejected with DG. With DG, velocity output is not masked at dry
   nodes (`VelDescript % ConsiderWetDry = .not. dg_cont` in `write_output.F`).
 - Upstream PR branches: `namo626/dgcg-core` (IM 4) and `namo626/dgcg-rain`
-  (IM 5/6, on top of core), one commit each on upstream main, in worktrees
-  under `.claude/worktrees/`. Their `src`, `prep`, `cmake` and
-  `CMakeLists.txt` match this branch; keep them in step when the code changes.
+  (IM 5/6, stacked on core), on upstream main, in worktrees under
+  `.claude/worktrees/`. Their `src`, `prep`, `cmake`, `CMakeLists.txt` and
+  `work/makefile` match this branch; keep them in step when the code changes.
+  Upstream CI (PR #554) runs `pre-commit run --all-files` (including
+  cmake-format) and builds the legacy makefile, so new source files must go
+  into `work/makefile` as well as `cmake/`.
 - Follow `FORTRAN_CONVENTIONS.md` for new code: upstream style rules, the exact
   lint/strict-build commands, project rules the linters miss, and a
   pre-commit checklist. Like this file, it stays out of upstream PRs.
@@ -140,8 +143,8 @@ build type:
 cmake --build build            # builds adcirc, padcirc, adcprep
 ```
 
-See `BUILD.md` for configuring from scratch. `work/` holds the legacy makefiles,
-which are not used for this branch.
+See `BUILD.md` for configuring from scratch. `work/` holds the legacy makefiles. They are
+not used for development here, but upstream CI builds them (`build_legacy_*`).
 
 ## Testing / validation
 
