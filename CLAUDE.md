@@ -115,8 +115,8 @@ far too early. Test cases: `rain_basin`, `rain_plane`, `rain_basin_stop`,
   wrapped in `#ifndef NDEBUG`. `CMakeLists.txt` defines `NDEBUG` for Fortran in
   every build type except Debug, so these checks only run in Debug builds.
 - `src/dg.F90` is a port from DG-SWEM, trimmed to linear (p=1) triangles: the
-  higher-p, quadrilateral, 3D, p-adaptive and SSPRK code was removed. The Roe
-  flux (`fluxtype=1`) is kept, though unused. Prefer small, targeted edits there.
+  higher-p, quadrilateral, 3D, p-adaptive, SSPRK and Roe-flux code was removed
+  (the flux is always LLF, `LLF_FLUX`). Prefer small, targeted edits there.
 - Fortran sources mix fixed form (`.F`) and free form (`.F90`). Match the form of
   the file you are editing.
 - Ramps: the DG step takes its boundary ramp from upstream's `mod_ramp`
